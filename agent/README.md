@@ -33,14 +33,17 @@ La placa y el PC deben estar en la misma red. Para el descubrimiento, el firewal
 - **Estado**: Agente (WebSocket), Enlace Wi-Fi (conexión TCP con la placa), Placa (llega telemetría).
 - **Audio · últimos 10 s**: área dorada = nivel de sonido, línea cian = intensidad real del holograma.
 - **Breath level**: Auto (sigue al micrófono) o Manual (el slider fija la intensidad y se ignora el micrófono).
+- **Estilo en la matriz**: Núcleo, Ondas o Ecualizador (teclas 1, 2, 3). El agente lo reenvía cada 500 ms y al reconectar, así que sobrevive a un reinicio de la placa.
 - **Impulsos**: fuerza, IMPULSO y RÁFAGA (5 impulsos cada 250 ms). Atajos: espacio, B, M.
 - **Placa**: IP a la que conectarse (CONECTAR) o AUTO (baliza), y la ficha de la placa (`/info`) cada 2 s.
 
-El estado (modo, nivel, destino) es único y se comparte entre todas las pestañas abiertas.
+El estado (modo, nivel, estilo, destino) es único y se comparte entre todas las pestañas abiertas.
+
+WebSocket (navegador → agente): `{"t":"mode","mode"}`, `{"t":"level","v"}`, `{"t":"impulse","s"}`, `{"t":"burst","s"}`, `{"t":"style","style":"core|waves|equalizer"}`, `{"t":"target","addr"}`.
 
 ## Protocolo (crate `protocol/`)
 
-- PC → placa: tramas `0xAA tipo dato xor` — `0x10` latido, `0x11` modo (0 Auto, 1 Manual), `0x12` nivel manual (0–255), `0x13` impulso (0–255). El agente manda modo + nivel + latido cada 500 ms y al cambiar; los impulsos al momento.
+- PC → placa: tramas `0xAA tipo dato xor` — `0x10` latido, `0x11` modo (0 Auto, 1 Manual), `0x12` nivel manual (0–255), `0x13` impulso (0–255), `0x14` estilo (0 núcleo, 1 ondas, 2 ecualizador). El agente manda modo + nivel + estilo + latido cada 500 ms y al cambiar; los impulsos al momento.
 - Placa → PC: líneas `@T <sonido> <intensidad> <A|M>\n` en milésimas.
 - Baliza: `JARVIS <puerto>` por UDP broadcast al puerto 7778.
 - Si la placa no recibe tramas en 3 s, vuelve a Auto.

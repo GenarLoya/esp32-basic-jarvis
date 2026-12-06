@@ -102,3 +102,15 @@ The console SHALL let the user set the board's address (IP, optionally with `:po
 #### Scenario: Invalid address
 - **WHEN** the user enters text that is not an IP or `ip:port`
 - **THEN** the console shows an error and the current target stays the same
+
+### Requirement: Animation style selector
+The console SHALL offer a selector with the three animation styles (core, waves, equalizer) showing the current one. Choosing a style SHALL change it on the board within 200 ms, SHALL be reflected in every open tab within 1 second, and the agent SHALL send the current style again whenever it (re)connects to the board, so a board reset doesn't lose the choice while the agent runs. The agent SHALL start with waves.
+
+#### Scenario: Choosing a style
+- **WHEN** the user picks "equalizer" in the console
+- **THEN** the matrix shows the equalizer within 200 ms and every open tab shows equalizer as selected
+
+#### Scenario: Board resets
+- **GIVEN** the user selected the core style
+- **WHEN** the board resets and the agent reconnects
+- **THEN** the board shows the core style again without the user touching the console

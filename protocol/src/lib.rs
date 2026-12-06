@@ -9,6 +9,7 @@
 //! | 0x11 | `Mode`         | 1 byte: 0 = Auto, 1 = Manual         |
 //! | 0x12 | `ManualLevel`  | 1 byte: level = value / 255          |
 //! | 0x13 | `Impulse`      | 1 byte: strength = value / 255       |
+//! | 0x14 | `Style`        | 1 byte: 0 core, 1 waves, 2 equalizer |
 //!
 //! **Board -> PC**: text telemetry lines `@T <sound> <intensity> <A|M>`, values in
 //! thousandths (0..=1000), e.g. `@T 423 512 A`, over the TCP host link.
@@ -24,6 +25,9 @@ pub const TYPE_HEARTBEAT: u8 = 0x10;
 pub const TYPE_MODE: u8 = 0x11;
 pub const TYPE_MANUAL_LEVEL: u8 = 0x12;
 pub const TYPE_IMPULSE: u8 = 0x13;
+pub const TYPE_STYLE: u8 = 0x14;
+/// Number of animation styles; valid `Style` codes are `0..STYLE_COUNT`.
+pub const STYLE_COUNT: u8 = 3;
 
 /// Longest frame: sync + type + 1 payload byte + checksum.
 pub const MAX_FRAME: usize = 4;
@@ -66,6 +70,8 @@ pub enum Command {
     ManualLevel(u8),
     /// Raw 0..=255; use [`byte_to_level`].
     Impulse(u8),
+    /// Animation style code: 0 core, 1 waves, 2 equalizer (always `< STYLE_COUNT`).
+    Style(u8),
 }
 
 /// Level 0.0..=1.0 to a payload byte (clamped, rounded).
@@ -98,6 +104,7 @@ pub fn encode(cmd: Command) -> Frame {
         Command::Mode(Mode::Manual) => (TYPE_MODE, Some(1)),
         Command::ManualLevel(v) => (TYPE_MANUAL_LEVEL, Some(v)),
         Command::Impulse(v) => (TYPE_IMPULSE, Some(v)),
+        Command::Style(v) => (TYPE_STYLE, Some(v)),
     };
     let mut buf = [0u8; MAX_FRAME];
     buf[0] = SYNC;
@@ -126,7 +133,7 @@ pub enum FrameError {
 fn payload_len(ty: u8) -> Option<usize> {
     match ty {
         TYPE_HEARTBEAT => Some(0),
-        TYPE_MODE | TYPE_MANUAL_LEVEL | TYPE_IMPULSE => Some(1),
+        TYPE_MODE | TYPE_MANUAL_LEVEL | TYPE_IMPULSE | TYPE_STYLE => Some(1),
         _ => None,
     }
 }
@@ -224,6 +231,8 @@ impl Decoder {
             (TYPE_MODE, [_]) => Err(FrameError::BadValue),
             (TYPE_MANUAL_LEVEL, [v]) => Ok(Command::ManualLevel(*v)),
             (TYPE_IMPULSE, [v]) => Ok(Command::Impulse(*v)),
+            (TYPE_STYLE, [v]) if *v < STYLE_COUNT => Ok(Command::Style(*v)),
+            (TYPE_STYLE, [_]) => Err(FrameError::BadValue),
             _ => Err(FrameError::UnknownType(ty)),
         }
     }
@@ -362,7 +371,10 @@ mod tests {
         bytes.iter().filter_map(|&b| d.push(b)).collect()
     }
 
-    const ALL: [Command; 6] = [
+    const ALL: [Command; 9] = [
+        Command::Style(0),
+        Command::Style(1),
+        Command::Style(2),
         Command::Heartbeat,
         Command::Mode(Mode::Auto),
         Command::Mode(Mode::Manual),
@@ -370,6 +382,13 @@ mod tests {
         Command::ManualLevel(200),
         Command::Impulse(255),
     ];
+
+    #[test]
+    fn unknown_style_is_rejected() {
+        let mut bytes = std::vec![SYNC, TYPE_STYLE, 3, TYPE_STYLE ^ 3];
+        bytes.extend_from_slice(encode(Command::Style(2)).as_bytes());
+        assert_eq!(decode_all(&bytes), [Err(FrameError::BadValue), Ok(Command::Style(2))]);
+    }
 
     #[test]
     fn round_trip_every_command() {

@@ -29,7 +29,7 @@ While it has an address, the board SHALL broadcast a UDP discovery beacon on the
 - **THEN** within 2 seconds it receives a beacon from the board's IP that names the host-link port
 
 ### Requirement: Board status over HTTP
-Once it has an address, the board SHALL serve a read-only JSON of its current status on TCP port 80 at `GET /info` and `GET /`: network data (IP, prefix, gateway, MAC, Wi-Fi name, RSSI), uptime, free heap, fps, sound rate, mode, intensity, sound level and host link state. It SHALL allow cross-origin reads, SHALL never include the Wi-Fi password and SHALL NOT affect the animation.
+Once it has an address, the board SHALL serve a read-only JSON of its current status on TCP port 80 at `GET /info` and `GET /`: network data (IP, prefix, gateway, MAC, Wi-Fi name, RSSI), uptime, free heap, fps, sound rate, mode, animation style, intensity, sound level and host link state. It SHALL allow cross-origin reads, SHALL never include the Wi-Fi password and SHALL NOT affect the animation.
 
 #### Scenario: Reading the status
 - **WHEN** a client on the LAN requests `http://<board-ip>/info`
@@ -42,6 +42,10 @@ Once it has an address, the board SHALL serve a read-only JSON of its current st
 #### Scenario: No secrets
 - **WHEN** the status JSON is read
 - **THEN** it contains no Wi-Fi password
+
+#### Scenario: Current style
+- **WHEN** the style was set to waves and the status JSON is read
+- **THEN** its `style` field is `"waves"`
 
 ### Requirement: Host connection
 The board SHALL accept a TCP connection from a host on the host-link port. Only one host SHALL be served at a time; a new connection SHALL replace the previous one.
@@ -115,3 +119,19 @@ Wi-Fi, the beacon, commands and telemetry SHALL NOT drop the hologram below 30 f
 #### Scenario: Busy link
 - **WHEN** the agent sends an impulse every 100 ms for 30 seconds while telemetry runs over Wi-Fi
 - **THEN** every frame-rate log line shows 30 fps or more and every sound log line shows 50 or more updates per second
+
+### Requirement: Animation style command
+The board SHALL accept a command that selects the animation style (core, waves or equalizer) and apply it to the next frame. A style value it doesn't know SHALL be ignored with a warning (at most once per second). The selected style SHALL stay in effect when the host disconnects, until the board restarts.
+
+#### Scenario: Selecting a style
+- **WHEN** the host sends "style equalizer"
+- **THEN** the matrix switches to the equalizer style within 200 ms
+
+#### Scenario: Unknown style
+- **WHEN** the host sends a style command with a value that is not a known style
+- **THEN** the board keeps the current style, logs a warning and keeps running
+
+#### Scenario: Host leaves
+- **GIVEN** the host selected the core style
+- **WHEN** the host disconnects
+- **THEN** the board returns to Auto mode but keeps showing the core style

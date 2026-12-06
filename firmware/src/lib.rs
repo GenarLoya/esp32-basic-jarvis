@@ -2,6 +2,5 @@
 
 pub mod bus;
 pub mod host;
-pub mod display;
-pub mod scene;
+pub mod matrix;
 pub mod sound;

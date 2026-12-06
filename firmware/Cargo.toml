@@ -66,10 +66,10 @@ embassy-sync      = "0.8.0"
 embassy-futures   = "0.1.2"
 embedded-io-async = "0.7.0"
 embedded-hal     = "1.0.0"
-embedded-graphics = "0.8"
 libm             = "0.2"
 nb               = "1.1"
 protocol         = { path = "../protocol" }
+anim             = { path = "../anim" }
 static_cell      = "2.1.1"
 
 

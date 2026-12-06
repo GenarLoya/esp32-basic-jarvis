@@ -5,7 +5,7 @@
 //!    discovery beacon `JARVIS <port>` when the target is automatic (design D10);
 //! 2. connect over TCP (2 s timeout, retry every 2 s);
 //! 3. a reader thread turns `@T` lines into telemetry events;
-//! 4. the writer sends mode + manual level + heartbeat every 500 ms and on every change, and
+//! 4. the writer sends mode + manual level + style + heartbeat every 500 ms and on every change, and
 //!    each impulse as soon as it arrives; on any error it reconnects (re-discovering the board,
 //!    whose IP may have changed), and also when the console changes the target.
 
@@ -171,6 +171,7 @@ fn run(
                 let c = *control.borrow_and_update();
                 out.extend_from_slice(encode(Command::Mode(c.mode)).as_bytes());
                 out.extend_from_slice(encode(Command::ManualLevel(level_to_byte(c.level))).as_bytes());
+                out.extend_from_slice(encode(Command::Style(c.style.code())).as_bytes());
                 out.extend_from_slice(encode(Command::Heartbeat).as_bytes());
                 last_full = Instant::now();
             }

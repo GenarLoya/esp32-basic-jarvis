@@ -32,13 +32,12 @@ use esp_hal::i2c::master::{Config as I2cConfig, I2c};
 use esp_hal::time::Rate;
 use esp_hal::timer::timg::TimerGroup;
 use embassy_time::Instant;
-use esp_hal::delay::Delay;
 use core::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 use firmware::{bus, host};
 use libm::expf;
 use protocol::{Decoder, Mode, Telemetry};
-use firmware::display::{Framebuffer, St7567};
-use firmware::scene::Scene;
+use firmware::matrix::Matrix;
+use anim::{Frame, Scene};
 use firmware::sound::{self, Burst, Event, ReactionTracker, SoundProcessor};
 use log::{error, info, warn};
 
@@ -119,10 +118,6 @@ async fn main(spawner: Spawner) -> ! {
     .with_scl(peripherals.GPIO22);
 
     let found = bus::scan(&mut i2c);
-    let Some(addr) = bus::select_display(&found) else {
-        no_display().await
-    };
-    info!("display: using I2C address 0x{addr:02X}");
 
     // Sound sensor: S -> io36 (ADC1 channel 0), 11 dB attenuation for the widest input range.
     let mut adc_cfg = AdcConfig::new();
@@ -130,14 +125,8 @@ async fn main(spawner: Spawner) -> ! {
     let adc = Adc::new(peripherals.ADC1, adc_cfg);
     spawner.spawn(sound_task(adc, mic_pin).unwrap());
 
-    let mut lcd = St7567::new(i2c, addr);
-    if let Err(e) = lcd.init(&mut Delay::new()) {
-        error!("display: init failed: {e:?}");
-        no_display().await
-    }
-    info!("display: init ok");
-
-    // Wi-Fi + host link start after the display, so the hologram never waits for DHCP.
+    // Wi-Fi + host link don't depend on the display (spec: clear failure when no matrix is
+    // found); the tasks start here and the animation never waits for DHCP.
     match (SSID, PASSWORD) {
         (Some(ssid), Some(password)) => {
             let controller = WifiController::new(peripherals.WIFI, Default::default())
@@ -164,9 +153,22 @@ async fn main(spawner: Spawner) -> ! {
         _ => warn!("wifi: disabled (built without SSID/PASSWORD; add firmware/wifi.env and reflash)"),
     }
 
-    let mut fb = Framebuffer::new();
+    let Some(addr) = bus::select_display(&found) else {
+        no_display().await
+    };
+    info!("display: using I2C address 0x{addr:02X}");
+    let mut matrix = Matrix::new(i2c, addr);
+    if let Err(e) = matrix.init() {
+        error!("display: init failed: {e:?}");
+        no_display().await
+    }
+    info!("display: 8x8 matrix init ok");
+
+    if MATRIX_TEST.is_some() {
+        matrix_test(&mut matrix).await
+    }
     let mut scene = Scene::new();
-    render_loop(&mut lcd, &mut fb, &mut scene).await
+    render_loop(&mut matrix, &mut scene).await
 }
 
 /// Target frame period: 31 ms (~32 fps) leaves margin above the 30 fps requirement.
@@ -181,20 +183,42 @@ const IMPULSE_DECAY_S: f32 = 0.3;
 /// `JARVIS_INTENSITY=1.0 ./flash.sh`. Unset = live sound level from the sensor.
 const FORCED_INTENSITY: Option<&str> = option_env!("JARVIS_INTENSITY");
 
+/// Orientation test build (task 3.2): `JARVIS_MATRIX_TEST=1 ./flash.sh` shows only (0,0), then
+/// only (7,7), then a border plus the (0,0)-(7,7) diagonal, in a loop; no animation.
+const MATRIX_TEST: Option<&str> = option_env!("JARVIS_MATRIX_TEST");
+
+async fn matrix_test<I: embedded_hal::i2c::I2c>(matrix: &mut Matrix<I>) -> ! {
+    warn!("display: MATRIX TEST build - (0,0) top-left, then (7,7) bottom-right, then border + diagonal");
+    let mut corner_a = Frame::default();
+    corner_a.set(0, 0);
+    let mut corner_b = Frame::default();
+    corner_b.set(7, 7);
+    let mut pattern = Frame::default();
+    for k in 0..8 {
+        pattern.set(k, 0);
+        pattern.set(k, 7);
+        pattern.set(0, k);
+        pattern.set(7, k);
+        pattern.set(k, k);
+    }
+    loop {
+        for (name, f) in [("(0,0)", &corner_a), ("(7,7)", &corner_b), ("border + diagonal", &pattern)] {
+            info!("display: test pattern {name}");
+            let _ = matrix.present(f, 8);
+            Timer::after(Duration::from_secs(3)).await;
+        }
+    }
+}
+
 /// Clear, draw, flush at a fixed tick; log fps and average flush time every few seconds.
-async fn render_loop<I: embedded_hal::i2c::I2c>(
-    lcd: &mut St7567<I>,
-    fb: &mut Framebuffer,
-    scene: &mut Scene,
-) -> ! {
+async fn render_loop<I: embedded_hal::i2c::I2c>(matrix: &mut Matrix<I>, scene: &mut Scene) -> ! {
     let forced = FORCED_INTENSITY.and_then(|v| v.parse::<f32>().ok());
     if let Some(v) = forced {
-        info!(
-            "scene: intensity forced to {v} (radius {} px, particle cap {})",
-            Scene::radius(v),
-            Scene::particle_cap(v)
-        );
+        info!("scene: intensity forced to {v} (brightness {})", anim::brightness(v));
     }
+    let mut frame = Frame::default();
+    let mut style = host::style();
+    info!("scene: style {}", style.name());
 
     let start = Instant::now();
     let mut last_t = 0.0f32;
@@ -249,10 +273,14 @@ async fn render_loop<I: embedded_hal::i2c::I2c>(
             });
         }
 
-        fb.clear_all();
-        scene.draw(fb, t, intensity);
+        let now_style = host::style();
+        if now_style != style {
+            style = now_style;
+            info!("scene: style {}", style.name());
+        }
+        scene.draw(&mut frame, dt, intensity, style);
         let f0 = Instant::now();
-        if lcd.flush(fb).is_err() {
+        if matrix.present(&frame, scene.brightness(intensity, style)).is_err() {
             flush_errors += 1;
         }
         flush_us += f0.elapsed().as_micros();
@@ -266,13 +294,14 @@ async fn render_loop<I: embedded_hal::i2c::I2c>(
             let avg_flush = flush_us / u64::from(frames);
             FPS_X10.store(fps_x10 as u32, Ordering::Relaxed);
             info!(
-                "scene: {}.{} fps, flush {}.{:03} ms, intensity avg {:.2}, particles {}, i2c errors {}",
+                "scene: {}.{} fps, flush {}.{:03} ms, intensity avg {:.2}, style {}, lit {}, i2c errors {}",
                 fps_x10 / 10,
                 fps_x10 % 10,
                 avg_flush / 1000,
                 avg_flush % 1000,
                 intensity_sum / frames as f32,
-                scene.live_particles(),
+                style.name(),
+                frame.count(),
                 flush_errors
             );
             window_start = Instant::now();
@@ -474,7 +503,7 @@ async fn serve_host(sock: &mut TcpSocket<'_>, generation: u32) {
     let mut decoder = Decoder::new();
     let mut buf = [0u8; 64];
     let mut line = [0u8; protocol::TELEMETRY_MAX];
-    let (mut bad, mut last_warn) = (0u32, Instant::now());
+    let (mut bad, mut last_warn) = (0u32, None::<Instant>);
     loop {
         if LINK_GENERATION.load(Ordering::Relaxed) != generation {
             info!("link: replaced by a newer host connection");
@@ -491,10 +520,10 @@ async fn serve_host(sock: &mut TcpSocket<'_>, generation: u32) {
                         None => {}
                     }
                 }
-                if bad > 0 && last_warn.elapsed() >= Duration::from_secs(1) {
+                if bad > 0 && last_warn.is_none_or(|w| w.elapsed() >= Duration::from_secs(1)) {
                     warn!("link: ignored {bad} malformed frame(s) from the host");
                     bad = 0;
-                    last_warn = Instant::now();
+                    last_warn = Some(Instant::now());
                 }
             }
             Either3::Second(t) => {
@@ -587,7 +616,7 @@ fn status_json(stack: Stack<'static>) -> alloc::string::String {
     alloc::format!(
         "{{\"name\":\"jarvis\",\"firmware\":\"{}\",\"ip\":{},\"prefix\":{},\"gateway\":{},\"mac\":{},\
          \"ssid\":{},\"rssi\":{},\"uptime_s\":{},\"heap_free\":{},\"heap_used\":{},\"fps\":{}.{},\
-         \"sound_rate\":{},\"mode\":\"{}\",\"intensity\":{:.3},\"sound\":{:.3},\
+         \"sound_rate\":{},\"mode\":\"{}\",\"style\":\"{}\",\"intensity\":{:.3},\"sound\":{:.3},\
          \"host_connected\":{},\"host\":{},\"link_port\":{},\"http_port\":{}}}",
         env!("CARGO_PKG_VERSION"),
         opt(ip),
@@ -603,6 +632,7 @@ fn status_json(stack: Stack<'static>) -> alloc::string::String {
         fps % 10,
         SOUND_RATE.load(Ordering::Relaxed),
         mode,
+        host::style().name(),
         INTENSITY_MILLI.load(Ordering::Relaxed) as f32 / 1000.0,
         sound::current_level(),
         host_connected,

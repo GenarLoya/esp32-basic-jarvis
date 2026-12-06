@@ -3,8 +3,8 @@
 use embedded_hal::i2c::{Error as _, ErrorKind, I2c};
 use log::{error, info, warn};
 
-/// Address the Keyestudio LCD_128X32_DOT is expected to answer on.
-pub const EXPECTED_DISPLAY_ADDR: u8 = 0x3F;
+/// Address the Keyestudio 8x8 LED matrix (VK16K33) answers on.
+pub const EXPECTED_DISPLAY_ADDR: u8 = 0x70;
 
 /// Bitmap of responding 7-bit addresses (bit `n` set = address `n` acknowledged).
 #[derive(Default, Clone, Copy)]
@@ -52,7 +52,7 @@ pub fn scan<B: I2c>(bus: &mut B) -> ScanResult {
     found
 }
 
-/// Picks the display address: `0x3F` if present, else the only device found, else `None`.
+/// Picks the display address: `0x70` if present, else the only device found, else `None`.
 pub fn select_display(found: &ScanResult) -> Option<u8> {
     if found.contains(EXPECTED_DISPLAY_ADDR) {
         return Some(EXPECTED_DISPLAY_ADDR);

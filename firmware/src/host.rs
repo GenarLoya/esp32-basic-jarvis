@@ -1,4 +1,4 @@
-//! Host-control state shared between `link_task` (commands from the PC over USB serial)
+//! Host-control state shared between `link_task` (commands from the PC over Wi-Fi)
 //! and the render loop (design D4). Everything is a lock-free atomic: the link task only
 //! writes, the render loop reads once per frame.
 
@@ -11,6 +11,16 @@ static MANUAL_LEVEL: AtomicU32 = AtomicU32::new(0); // f32 bits
 static PENDING_IMPULSE: AtomicU32 = AtomicU32::new(0); // f32 bits, summed until taken
 static LAST_RX_MS: AtomicU32 = AtomicU32::new(0); // uptime (ms) of the last valid frame
 static EVER_RX: AtomicU8 = AtomicU8::new(0);
+/// Animation style code (design D4); waves until a host picks another. Kept when the host leaves.
+static STYLE: AtomicU8 = AtomicU8::new(1);
+
+pub fn style() -> anim::Style {
+    anim::Style::from_code(STYLE.load(Ordering::Relaxed)).unwrap_or_default()
+}
+
+pub fn set_style(s: anim::Style) {
+    STYLE.store(s.code(), Ordering::Relaxed);
+}
 
 pub fn mode() -> Mode {
     if MODE.load(Ordering::Relaxed) == 1 { Mode::Manual } else { Mode::Auto }
@@ -59,5 +69,11 @@ pub fn apply(cmd: Command, now_ms: u32) {
         Command::Mode(m) => set_mode(m),
         Command::ManualLevel(v) => MANUAL_LEVEL.store(byte_to_level(v).to_bits(), Ordering::Relaxed),
         Command::Impulse(v) => add_impulse(byte_to_level(v)),
+        // The decoder only accepts known codes; anything else is a malformed frame.
+        Command::Style(code) => {
+            if let Some(s) = anim::Style::from_code(code) {
+                set_style(s);
+            }
+        }
     }
 }

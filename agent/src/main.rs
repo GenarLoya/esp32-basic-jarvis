@@ -56,6 +56,8 @@ pub struct Control {
     pub mode: Mode,
     /// Manual "breath level", 0.0..=1.0 (only used in Manual mode).
     pub level: f32,
+    /// Animation style on the LED matrix (re-sent on every reconnect).
+    pub style: anim::Style,
 }
 
 /// Burst = this many impulses, this far apart (design D6).
@@ -146,7 +148,7 @@ async fn main() {
         board_addr: Mutex::new(None),
         board_info: Mutex::new(json!({"t": "board", "info": null}).to_string()),
     });
-    let (control_tx, control_rx) = watch::channel(Control { mode: Mode::Auto, level: 0.3 });
+    let (control_tx, control_rx) = watch::channel(Control { mode: Mode::Auto, level: 0.3, style: anim::Style::Waves });
     let (impulse_tx, impulse_rx) = mpsc::channel();
 
     let (target_tx, target_rx) = watch::channel(args.board.clone());
@@ -224,6 +226,7 @@ enum In {
     Impulse { s: f32 },
     Burst { s: f32 },
     Target { addr: String },
+    Style { style: String },
 }
 
 fn target_json(t: &Option<String>) -> String {
@@ -237,7 +240,7 @@ fn valid_board_addr(a: &str) -> bool {
 
 fn state_json(c: Control) -> String {
     let mode = if c.mode == Mode::Manual { "manual" } else { "auto" };
-    json!({"t": "state", "mode": mode, "level": c.level}).to_string()
+    json!({"t": "state", "mode": mode, "level": c.level, "style": c.style.name()}).to_string()
 }
 
 async fn client(mut socket: WebSocket, app: App) {
@@ -324,6 +327,14 @@ fn handle(cmd: In, app: &App) -> Option<String> {
                 }
             });
         }
+        In::Style { style } => match anim::Style::from_name(&style) {
+            Some(s) => {
+                app.control.send_if_modified(|c| std::mem::replace(&mut c.style, s) != s);
+            }
+            None => {
+                return Some(json!({"t": "error", "msg": format!("estilo desconocido: {style:?}")}).to_string());
+            }
+        },
         In::Target { addr } => {
             let addr = addr.trim();
             let new = if addr.is_empty() || addr.eq_ignore_ascii_case("auto") {

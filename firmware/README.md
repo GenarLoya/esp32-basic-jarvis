@@ -1,4 +1,4 @@
-# firmware — holograma Jarvis en la LCD 128x32
+# firmware — Jarvis en la matriz LED 8x8
 
 Firmware Rust `no_std` (`esp-hal` + Embassy vía `esp-rtos`) para la ESP32-WROOM-32E del kit Keyestudio KS5010.
 
@@ -12,8 +12,8 @@ No hace falta preparar el entorno a mano: `../flash.sh` carga `~/export-esp.sh` 
 
 ## Cableado
 
-| LCD_128X32_DOT | ESP32   |
-|----------------|---------|
+| Matriz 8x8 (VK16K33) | ESP32   |
+|----------------------|---------|
 | GND            | GND     |
 | VCC            | 5V (ver "Alimentación") |
 | SDA            | GPIO21  |
@@ -25,11 +25,13 @@ No hace falta preparar el entorno a mano: `../flash.sh` carga `~/export-esp.sh` 
 | V                | 3V3     |
 | S                | GPIO36 (VP, ADC1) |
 
-Todos los GND tienen que ser comunes con la placa: sin tierra compartida la LCD no responde en el bus I2C.
+Todos los GND tienen que ser comunes con la placa: sin tierra compartida la matriz no responde en el bus I2C.
+
+Orientación: "arriba" es el lado opuesto a los pines de la matriz; (0,0) es el LED de arriba a la izquierda. Si la montas girada, cambia `FLIP_X` / `FLIP_Y` en `src/matrix.rs` y compruébalo con `JARVIS_MATRIX_TEST=1 ./flash.sh` (enciende (0,0), luego (7,7), luego borde + diagonal).
 
 ### Alimentación
 
-- **LCD → 5V** (pin rojo "5V" de la placa Keyestudio, el del extremo junto al conector USB), como en el diagrama oficial de Keyestudio y en el proyecto `esp32-practices/0012`, donde funciona. Ojo: si el módulo tiene pull-ups a su VCC, SDA/SCL quedan a 5V y los GPIO del ESP32 no están especificados para eso; funciona en la práctica, pero si se quiere ir sobre seguro hay que probar a 3V3 o poner un conversor de nivel.
+- **Matriz → 5V** (pin rojo "5V" de la placa Keyestudio, el del extremo junto al conector USB), como en `esp32-practices/0010` y `0011`, donde funciona. Ojo: si el módulo tiene pull-ups a su VCC, SDA/SCL quedan a 5V y los GPIO del ESP32 no están especificados para eso; funciona en la práctica, pero si se quiere ir sobre seguro hay que poner un conversor de nivel.
 - **Sensor de sonido → 3V3**: a 5V su salida analógica podría superar 3.3V en GPIO36. GPIO36 es de ADC1, que sigue funcionando con la radio (BLE) encendida.
 
 Esquema del circuito: whiteboard "Esp32 jarvis wb" en circuitwb (componente `keyestudio-esp32-ks5010-v`, vertical con el USB abajo y los pines en el orden real de la placa).
@@ -63,9 +65,9 @@ wifi: IP 192.168.0.205 - host link on TCP 7777, beacon to 192.168.0.255:7778
 
 | Puerto | Qué hace |
 |---|---|
-| TCP 7777 | enlace con el agente: órdenes (modo, nivel manual, impulso, latido) y telemetría `@T <sonido> <intensidad> <A\|M>` ~32 veces/s |
+| TCP 7777 | enlace con el agente: órdenes (modo, nivel manual, estilo, impulso, latido) y telemetría `@T <sonido> <intensidad> <A\|M>` ~32 veces/s |
 | UDP 7778 (broadcast) | baliza `JARVIS 7777` cada segundo, para que el agente la encuentre sin saber su IP |
-| HTTP 80 | `GET /info`: JSON de solo lectura con IP, MAC, gateway, red, señal (RSSI), tiempo encendida, heap, fps, lecturas de sonido/s, modo, intensidad y host conectado (nunca la contraseña) |
+| HTTP 80 | `GET /info`: JSON de solo lectura con IP, MAC, gateway, red, señal (RSSI), tiempo encendida, heap, fps, lecturas de sonido/s, modo, estilo, intensidad y host conectado (nunca la contraseña) |
 
 ```sh
 curl http://192.168.0.205/info
@@ -73,26 +75,30 @@ curl http://192.168.0.205/info
 
 El USB queda solo para flashear y para los logs. Si el agente se calla 3 s, la placa vuelve sola a Auto.
 
-## El holograma
+## La animación
 
-Código: `src/scene.rs` (escena), `src/display.rs` (driver ST7567A + framebuffer), `src/bus.rs` (escaneo I2C), `src/bin/main.rs` (arranque y bucle de render).
+Código: `../anim/` (los tres estilos, sin hardware: se prueban en el PC), `src/matrix.rs` (driver VK16K33), `src/bus.rs` (escaneo I2C), `src/bin/main.rs` (arranque y bucle de render).
 
-### Disposición (constantes en `src/scene.rs`)
+```sh
+cd ../anim && cargo test                          # reglas de cada estilo
+cd ../anim && cargo test print_frames -- --nocapture   # fotogramas en ASCII
+```
 
-| Constante | Valor | Qué controla |
+### Estilos (se eligen desde la consola; al encender: ondas)
+
+| Estilo | Qué se ve | Constantes en `anim/src/lib.rs` |
 |---|---|---|
-| `CENTER_X`, `CENTER_Y` | 64, 16 | centro de la escena (centrada en la pantalla) |
-| `RADIUS_MIN` / `RADIUS_MAX` | 10 / 14 px | radio de la esfera a intensidad 0.0 / 1.0 (ocupa toda la altura) |
-| `RING_RADIUS_MIN` / `RING_RADIUS_MAX` | 44 / 54 px | semiancho de los anillos (cruzan casi todo el ancho) |
-| `PERSPECTIVE` | 0.1 | cuánto crece lo que mira hacia ti |
-| `SPIN_SPEED` | 1 vuelta / 5 s | giro de la esfera (lento a propósito: la LCD STN deja estela) |
-| `PARTICLE_STRETCH_X` | 2.5 | las partículas van más rápido de lado para llenar el ancho |
+| **Núcleo** (`core`) | disco central de 2x2 (calma) a 6x6 (máximo), un punto que orbita y chispas que salen con el sonido | `CORE_R_*`, `ORBIT_*`, `SPARK_RATE` |
+| **Ondas** (`waves`) | anillos que nacen en el centro y se expanden; con más intensidad, más anillos y más rápidos (en calma, uno lento cada 1.6 s) | `WAVE_INTERVAL`, `WAVE_SPEED` |
+| **Ecualizador** (`equalizer`) | 8 barras de historia que se desplazan a la izquierda 12 veces/s; la de la derecha es el pico actual; en silencio queda una línea de base | `EQ_SCROLL_HZ` |
 
-El bucle de render va a ~32 fps (`FRAME_PERIOD_MS = 31` en `main.rs`) y cada 5 s registra fps, tiempo de envío a la LCD, intensidad media, partículas vivas y errores I2C.
+En todos, el **brillo global** sigue la intensidad: 1 (tenue) en calma, 15 al máximo (`anim::brightness`).
+
+El bucle de render va a ~32 fps (`FRAME_PERIOD_MS = 31`) y cada 5 s registra fps, tiempo de envío a la matriz (~0.6 ms), intensidad media, estilo, LEDs encendidos y errores I2C.
 
 ### Intensidad = nivel de sonido
 
-La escena recibe cada cuadro una intensidad de `0.0` (calma) a `1.0` (máxima): a más intensidad, esfera y anillos más grandes, más partículas y más rápidas, y un núcleo más grueso. Esa intensidad es el **nivel de sonido** del sensor (`src/sound.rs`): en silencio el holograma queda en calma (esfera mínima, pocas partículas, sigue girando) y con sonido crece.
+La animación recibe cada cuadro una intensidad de `0.0` (calma) a `1.0` (máxima): a más intensidad, el estilo actual se ve más enérgico y la matriz más brillante. Esa intensidad es el **nivel de sonido** del sensor (`src/sound.rs`): en silencio queda en calma (sin dejar de moverse) y con sonido crece.
 
 Cómo se calcula (tarea `sound_task` en `main.rs` + `SoundProcessor` en `sound.rs`):
 

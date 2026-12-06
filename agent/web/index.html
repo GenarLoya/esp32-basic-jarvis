@@ -97,6 +97,13 @@
         <output id="level-out">0.30</output>
       </div>
       <div class="hint" id="mode-hint"></div>
+      <h2 style="margin-top:18px">Estilo en la matriz</h2>
+      <div class="seg" id="style">
+        <button data-style="core">Núcleo</button>
+        <button data-style="waves">Ondas</button>
+        <button data-style="equalizer">Ecualizador</button>
+      </div>
+      <div class="hint">Atajos: <kbd>1</kbd> núcleo · <kbd>2</kbd> ondas · <kbd>3</kbd> ecualizador</div>
     </section>
 
     <section>
@@ -160,6 +167,7 @@ function connect() {
       $('addr-err').textContent = m.msg;
     } else if (m.t === 'state') {
       setMode(m.mode, false);
+      if (m.style) setStyle(m.style, false);
       if (!dragging) { $('level').value = m.level; $('level-out').textContent = (+m.level).toFixed(2); }
     }
   };
@@ -199,6 +207,14 @@ function flushLevel() {
   if (pendingLevel !== null) { send({ t: 'level', v: pendingLevel }); pendingLevel = null; }
 }
 
+// ---- Animation style on the LED matrix ------------------------------------------------
+const STYLES = ['core', 'waves', 'equalizer'];
+function setStyle(st, notify) {
+  document.querySelectorAll('#style button').forEach(b => b.classList.toggle('active', b.dataset.style === st));
+  if (notify) send({ t: 'style', style: st });
+}
+document.querySelectorAll('#style button').forEach(b => b.onclick = () => setStyle(b.dataset.style, true));
+
 // ---- Impulses --------------------------------------------------------------------------
 $('strength').addEventListener('input', (e) => $('strength-out').textContent = (+e.target.value).toFixed(2));
 const strength = () => +$('strength').value;
@@ -209,6 +225,7 @@ addEventListener('keydown', (e) => {
   if (e.key === ' ') { e.preventDefault(); $('impulse').click(); }
   else if (e.key === 'b' || e.key === 'B') $('burst').click();
   else if (e.key === 'm' || e.key === 'M') setMode(mode === 'auto' ? 'manual' : 'auto', true);
+  else if (['1', '2', '3'].includes(e.key)) setStyle(STYLES[+e.key - 1], true);
 });
 
 // ---- Board: address + status JSON from http://<board>/info ---------------------------
@@ -245,6 +262,7 @@ function showInfo(i) {
     ['FPS', i.fps],
     ['Sonido', `${i.sound_rate} lecturas/s`],
     ['Modo', i.mode === 'manual' ? 'Manual' : 'Auto'],
+    ['Estilo', { core: 'Núcleo', waves: 'Ondas', equalizer: 'Ecualizador' }[i.style] ?? '—'],
     ['Host', i.host_connected ? (i.host ?? 'sí') : 'ninguno'],
     ['Puertos', `TCP ${i.link_port} · HTTP ${i.http_port}`],
     ['Firmware', `${i.name} ${i.firmware}`],
@@ -301,6 +319,7 @@ function draw() {
 }
 
 setMode('auto', false);
+setStyle('waves', false);
 connect();
 requestAnimationFrame(draw);
 </script>
