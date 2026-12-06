@@ -19,30 +19,30 @@
 - [x] 3.1 Create `agent/` (stable toolchain; `tokio`, `axum` with ws, `clap`, `serde`/`serde_json`, `protocol` path dependency) with the CLI, and verify `cargo build --release` succeeds and `--help` shows the options
 - [x] 3.2 Implement the shared state (`watch` control, `broadcast` events, status pushed every 500 ms), the `/` route serving `agent/web/index.html` from disk and the `/ws` WebSocket with the JSON messages from design (including burst → 5 impulses 250 ms apart), and verify with a WebSocket client that `tel`, `status` and `state` arrive and that `mode`/`level`/`impulse`/`burst` change the board's telemetry accordingly (verified over the earlier serial bridge)
 - [x] 3.3 Replace the serial thread with the board link thread (beacon discovery on UDP 7778 or `--board <ip[:port]>`, TCP connect with 2 s timeout and retry, reader thread for `@T` lines, writer sending MODE + MANUAL_LEVEL + HEARTBEAT every 500 ms and on change plus impulses immediately, reconnect on error re-discovering the board), drop `--serial`/`--baud`, rename status `port` → `link`, and verify with the board: the agent finds it by beacon, the WebSocket checks from 3.2 pass again over Wi-Fi, and `--board <ip>` connects without the beacon
-- [ ] 3.4 Verify reconnection: reset the board (or reflash it) while the agent runs and the agent reconnects on its own within 5 s of the board getting its address; power the board off and the console shows it disconnected within 2 s
+- [x] 3.4 Verify reconnection: reset the board (or reflash it) while the agent runs and the agent reconnects on its own within 5 s of the board getting its address; power the board off and the console shows it disconnected within 2 s
 
 ## 4. Console page
 
-- [ ] 4.1 Update `agent/web/index.html` for the Wi-Fi link (status indicators Agent / Wi-Fi link / Board using `link`), and verify in the browser that talking near the sensor makes the sound line rise at the right edge within half a second while older values scroll left
-- [ ] 4.2 Verify with the user on the panel: in Manual the hologram follows the slider within 200 ms and ignores sound; back in Auto it follows sound again; in Manual with a quiet room the graph shows sound near 0 and intensity at the slider value
-- [ ] 4.3 Verify with the user: Impulse makes the intensity line and the hologram jump and decay within ~1.5 s in both modes; Burst gives several visible pulses within ~2 s
-- [ ] 4.4 Verify shared state across tabs: with two tabs open, switching mode or moving the slider in one is reflected in the other within 1 second
+- [x] 4.1 Update `agent/web/index.html` for the Wi-Fi link (status indicators Agent / Wi-Fi link / Board using `link`), and verify in the browser that talking near the sensor makes the sound line rise at the right edge within half a second while older values scroll left
+- [x] 4.2 Verify with the user on the panel: in Manual the hologram follows the slider within 200 ms and ignores sound; back in Auto it follows sound again; in Manual with a quiet room the graph shows sound near 0 and intensity at the slider value
+- [x] 4.3 Verify with the user: Impulse makes the intensity line and the hologram jump and decay within ~1.5 s in both modes; Burst gives several visible pulses within ~2 s
+- [x] 4.4 Verify shared state across tabs: with two tabs open, switching mode or moving the slider in one is reflected in the other within 1 second
 
 ## 5. Documentation
 
-- [ ] 5.1 Write `agent/README.md` (architecture diagram, `cargo run --release` usage and options, discovery and `--board`, firewall note for UDP 7778, the console's controls, wire format summary) and update `firmware/README.md` (Wi-Fi credentials via `wifi.env`, host link over TCP, beacon, telemetry, modes and impulses in the intensity section), and verify every documented command runs as written
+- [x] 5.1 Write `agent/README.md` (architecture diagram, `cargo run --release` usage and options, discovery and `--board`, firewall note for UDP 7778, the console's controls, wire format summary) and update `firmware/README.md` (Wi-Fi credentials via `wifi.env`, host link over TCP, beacon, telemetry, modes and impulses in the intensity section), and verify every documented command runs as written
 
 ## 6. Integration checks
 
-- [ ] 6.1 Busy-link check over Wi-Fi: send an impulse every ~100 ms for 30 s and verify every `scene:` log line (USB monitor) shows ≥ 30 fps and every `sound:` line ≥ 50 updates/s
-- [ ] 6.2 Fallback end to end: put the console in Manual at 0.9, stop the agent, and verify the hologram returns to following sound within ~3 s
-- [ ] 6.3 Run `openspec validate jarvis-web-console --strict` and verify it passes
+- [x] 6.1 Busy-link check over Wi-Fi: send an impulse every ~100 ms for 30 s and verify every `scene:` log line (USB monitor) shows ≥ 30 fps and every `sound:` line ≥ 50 updates/s
+- [x] 6.2 Fallback end to end: put the console in Manual at 0.9, stop the agent, and verify the hologram returns to following sound within ~3 s
+- [x] 6.3 Run `openspec validate jarvis-web-console --strict` and verify it passes
 
 ## 7. Board status and address from the console
 
 - [x] 7.1 Firmware: add `http_task` on port 80 serving the status JSON from design D9 (`GET /` and `/info`, 404 JSON otherwise, CORS header, never the password), with the atomics it needs (fps, intensity, sound rate, RSSI read in `wifi_task`, host IP), and verify with `curl http://<board-ip>/info` that the JSON is valid and its `ip` is the board's, `curl /nope` gives 404, and the USB log still shows fps ≥ 30 and sound ≥ 50 updates/s
 - [x] 7.2 Agent: make the board target a `watch` channel (`--board` seeds it; auto = beacon), reconnect when it changes, number connections so an old reader can't close a new link, fetch the board's `/info` every 2 s and broadcast it, and handle the `target` WebSocket message with validation; verify with a WebSocket client that setting the board IP connects, setting `""` goes back to the beacon, an invalid address returns an error and keeps the target, and `board` messages carry the board's JSON
-- [ ] 7.3 Page: add the Board panel (IP, MAC, gateway, network, RSSI, uptime, heap, fps, sound rate, host; "unavailable" when null) and the address field with Connect and Auto buttons and the current target shown in every tab; verify with the user in the browser
+- [x] 7.3 Page: add the Board panel (IP, MAC, gateway, network, RSSI, uptime, heap, fps, sound rate, host; "unavailable" when null) and the address field with Connect and Auto buttons and the current target shown in every tab; verify with the user in the browser
 
 ## Workflow follow-up
 

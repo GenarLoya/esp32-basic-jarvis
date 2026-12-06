@@ -51,6 +51,28 @@ Con el entorno ya cargado en bash también vale `cargo run --release` dentro de 
 
 Usa siempre `--release`: en debug la animación no llega a los fps objetivo.
 
+### Wi-Fi
+
+`flash.sh` carga `firmware/wifi.env` (`SSID=...` y `PASSWORD=...`) y los mete en el binario al compilar. **Ese archivo está en `.gitignore`: nunca lo subas.** En este repo es un enlace al `wifi.env` de `esp32-practices/0011`. Sin el archivo, el firmware compila sin Wi-Fi y el holograma funciona igual.
+
+Al arrancar, la placa pide IP por DHCP y la escribe en el log USB:
+
+```
+wifi: IP 192.168.0.205 - host link on TCP 7777, beacon to 192.168.0.255:7778
+```
+
+| Puerto | Qué hace |
+|---|---|
+| TCP 7777 | enlace con el agente: órdenes (modo, nivel manual, impulso, latido) y telemetría `@T <sonido> <intensidad> <A\|M>` ~32 veces/s |
+| UDP 7778 (broadcast) | baliza `JARVIS 7777` cada segundo, para que el agente la encuentre sin saber su IP |
+| HTTP 80 | `GET /info`: JSON de solo lectura con IP, MAC, gateway, red, señal (RSSI), tiempo encendida, heap, fps, lecturas de sonido/s, modo, intensidad y host conectado (nunca la contraseña) |
+
+```sh
+curl http://192.168.0.205/info
+```
+
+El USB queda solo para flashear y para los logs. Si el agente se calla 3 s, la placa vuelve sola a Auto.
+
 ## El holograma
 
 Código: `src/scene.rs` (escena), `src/display.rs` (driver ST7567A + framebuffer), `src/bus.rs` (escaneo I2C), `src/bin/main.rs` (arranque y bucle de render).
@@ -99,4 +121,13 @@ scene: 32.3 fps, flush 12.8 ms, intensity avg 0.23, particles 27, i2c errors 0
 `(STUCK)` y un aviso aparecen si la lectura queda clavada arriba o plana en un valor distinto de 0 durante 5 s (un 0 constante es silencio normal en este sensor).
 
 - Para probar un valor fijo sin el sensor: `JARVIS_INTENSITY=1.0 ./flash.sh` (se fija al compilar; `./flash.sh` sin la variable vuelve al sonido).
-- Más adelante, las órdenes BLE del PC (`ble-impulse-console`) se combinarán con este nivel en el mismo punto (`render_loop` en `main.rs`); la escena no cambia.
+### Modos e impulsos (desde la consola)
+
+En `render_loop`, la intensidad final es `base + impulsos`, recortada a 0..1:
+
+- **Auto**: la base es el nivel de sonido de arriba.
+- **Manual**: la base es el nivel que manda la consola (slider); el micrófono se ignora.
+- **Impulsos**: cada impulso suma un empujón que decae con constante de 0.3 s (0.8 baja a ≤ 0.05 en menos de 1 s), en los dos modos.
+- `JARVIS_INTENSITY` manda sobre todo lo anterior.
+
+La consola web está en `agent/` (ver `agent/README.md`).
