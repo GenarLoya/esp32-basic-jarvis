@@ -50,9 +50,17 @@ The scene SHALL take an intensity level from 0.0 (calm) to 1.0 (maximum). Higher
 - **THEN** at 1.0 the sphere is larger and there are more particles than at 0.0
 - **AND** at 1.0 the sphere still fits fully inside the screen
 
+#### Scenario: Intensity follows the sound level
+- **WHEN** the firmware runs without a test override
+- **THEN** the intensity used for each frame is the current sound level from the sound sensor
+
 #### Scenario: Default intensity without audio
-- **WHEN** no audio input is available (this change)
-- **THEN** the firmware drives the intensity with a slow built-in "breathing" variation between low and medium values, so the effect stays visible
+- **WHEN** there is no sound to react to (a quiet room, or a sensor reported as stuck)
+- **THEN** the intensity stays at 0.05 or below, with no built-in "breathing" variation, so the hologram shows its smallest sphere and fewest particles while still rotating
+
+#### Scenario: Test override
+- **WHEN** the firmware is built with a fixed test intensity
+- **THEN** the hologram uses that fixed intensity and ignores the sound level
 
 ### Requirement: Long-running stability
 The animation SHALL run continuously for at least 1 hour without freezing, resetting, or leaving visual artifacts.
@@ -60,3 +68,14 @@ The animation SHALL run continuously for at least 1 hour without freezing, reset
 #### Scenario: One-hour soak
 - **WHEN** the board runs the animation for 1 hour
 - **THEN** the animation is still moving, the serial log shows no resets or panics, and frame-rate logs remain at or above 30 fps
+
+### Requirement: Visible reaction to sound
+The hologram SHALL visibly change within 100 ms of a sudden sound near the sensor, and SHALL keep the frame rate at 30 fps or more while reacting to sound.
+
+#### Scenario: Clap reaction
+- **WHEN** someone claps near the sensor
+- **THEN** within 100 ms the sphere grows and more particles appear on the screen
+
+#### Scenario: Frame rate while talking
+- **WHEN** someone talks near the sensor for 30 seconds
+- **THEN** every frame-rate log line during that time shows 30 fps or more

@@ -15,18 +15,26 @@ No hace falta preparar el entorno a mano: `../flash.sh` carga `~/export-esp.sh` 
 | LCD_128X32_DOT | ESP32   |
 |----------------|---------|
 | GND            | GND     |
-| VCC            | ver "Alimentación de la LCD" |
+| VCC            | 5V (ver "Alimentación") |
 | SDA            | GPIO21  |
 | SCL            | GPIO22  |
+
+| Sensor de sonido | ESP32   |
+|------------------|---------|
+| G                | GND     |
+| V                | 3V3     |
+| S                | GPIO36 (VP, ADC1) |
+
+Todos los GND tienen que ser comunes con la placa: sin tierra compartida la LCD no responde en el bus I2C.
 
 ### Alimentación
 
 - **LCD → 5V** (pin rojo "5V" de la placa Keyestudio, el del extremo junto al conector USB), como en el diagrama oficial de Keyestudio y en el proyecto `esp32-practices/0012`, donde funciona. Ojo: si el módulo tiene pull-ups a su VCC, SDA/SCL quedan a 5V y los GPIO del ESP32 no están especificados para eso; funciona en la práctica, pero si se quiere ir sobre seguro hay que probar a 3V3 o poner un conversor de nivel.
-- **Sensor de sonido → 3V3**: a 5V su salida analógica podría superar 3.3V en GPIO36.
+- **Sensor de sonido → 3V3**: a 5V su salida analógica podría superar 3.3V en GPIO36. GPIO36 es de ADC1, que sigue funcionando con la radio (BLE) encendida.
 
 Esquema del circuito: whiteboard "Esp32 jarvis wb" en circuitwb (componente `keyestudio-esp32-ks5010-v`, vertical con el USB abajo y los pines en el orden real de la placa).
 
-Reservado para cambios futuros: **GPIO36** = salida S del sensor de sonido (ADC1). GPIO25/26 libres.
+Libres para cambios futuros: GPIO25/26.
 
 ## Compilar y subir
 
@@ -60,10 +68,35 @@ Código: `src/scene.rs` (escena), `src/display.rs` (driver ST7567A + framebuffer
 
 El bucle de render va a ~32 fps (`FRAME_PERIOD_MS = 31` en `main.rs`) y cada 5 s registra fps, tiempo de envío a la LCD, intensidad media, partículas vivas y errores I2C.
 
-### Intensidad
+### Intensidad = nivel de sonido
 
-La escena recibe cada cuadro una intensidad de `0.0` (calma) a `1.0` (máxima): a más intensidad, esfera y anillos más grandes, más partículas y más rápidas, y un núcleo más grueso.
+La escena recibe cada cuadro una intensidad de `0.0` (calma) a `1.0` (máxima): a más intensidad, esfera y anillos más grandes, más partículas y más rápidas, y un núcleo más grueso. Esa intensidad es el **nivel de sonido** del sensor (`src/sound.rs`): en silencio el holograma queda en calma (esfera mínima, pocas partículas, sigue girando) y con sonido crece.
 
-- Hoy la intensidad viene de `Breathing` (seno lento entre 0.2 y 0.5, periodo 4 s).
-- Para probar un valor fijo: `JARVIS_INTENSITY=1.0 ./flash.sh` (se fija al compilar; `./flash.sh` sin la variable vuelve a la respiración).
-- Más adelante, una tarea que lea el sensor de sonido (GPIO36) o las órdenes BLE del PC sustituirá a `Breathing` y le pasará su valor al bucle de render (`render_loop` en `main.rs`); la escena no cambia.
+Cómo se calcula (tarea `sound_task` en `main.rs` + `SoundProcessor` en `sound.rs`):
+
+1. Cada 10 ms, una ráfaga de 32 lecturas del ADC en io36; la "actividad" es el pico a pico de la ráfaga (este sensor da 0 en silencio y picos positivos con sonido).
+2. El primer segundo calibra el **ruido de fondo** (floor); después lo sigue despacio (baja rápido, sube despacio solo con ruido de fondo constante, no se mueve con la voz).
+3. Nivel = `sqrt((actividad - umbral) / FULL_SCALE)`, recortado a 0..1, con `umbral = floor * GATE_FACTOR + GATE_MARGIN`.
+4. Envolvente: sube casi al instante, se mantiene `HOLD_S` y baja despacio (`RELEASE_TAU_S`), para que cada reacción dure más que el sonido.
+
+| Constante (`src/sound.rs`) | Valor | Efecto |
+|---|---|---|
+| `FULL_SCALE` | 400 | actividad que da nivel 1.0; menor = más sensible |
+| `GATE_MARGIN` / `GATE_FACTOR` | 6 / 1.5 | umbral sobre el ruido de fondo; menor = reacciona a sonidos más ligeros |
+| `HOLD_S` | 0.25 s | cuánto se mantiene el pico |
+| `RELEASE_TAU_S` | 0.8 s | lo que tarda en calmarse (~2.6 s hasta calma) |
+| perilla azul del sensor | ajustada a mano | ganancia del módulo; con destornillador, varias vueltas |
+
+El sensor a 3V3 usa ~20 % del rango del ADC (picos de ~400–800 de 4095); por eso `FULL_SCALE` es bajo. Si hiciera falta más ganancia: sensor a 5V **con divisor** en S (p. ej. 10k + 20k) para no pasar de 3.3V en io36.
+
+Log cada 5 s:
+
+```
+sound: floor 0.0, gate 6.0, level avg 0.23 peak 0.96, 65 updates/s
+scene: 32.3 fps, flush 12.8 ms, intensity avg 0.23, particles 27, i2c errors 0
+```
+
+`(STUCK)` y un aviso aparecen si la lectura queda clavada arriba o plana en un valor distinto de 0 durante 5 s (un 0 constante es silencio normal en este sensor).
+
+- Para probar un valor fijo sin el sensor: `JARVIS_INTENSITY=1.0 ./flash.sh` (se fija al compilar; `./flash.sh` sin la variable vuelve al sonido).
+- Más adelante, las órdenes BLE del PC (`ble-impulse-console`) se combinarán con este nivel en el mismo punto (`render_loop` en `main.rs`); la escena no cambia.

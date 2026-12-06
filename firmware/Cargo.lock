@@ -934,6 +934,7 @@ dependencies = [
  "esp-rtos",
  "libm",
  "log",
+ "nb 1.1.0",
  "static_cell",
 ]
 

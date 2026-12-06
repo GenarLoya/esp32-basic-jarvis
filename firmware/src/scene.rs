@@ -1,7 +1,7 @@
 //! The Jarvis "hologram": rotating wireframe sphere, orbit rings and particles.
 //!
 //! The scene does not know where its intensity comes from: the caller passes a value in
-//! `0.0..=1.0` every frame (design D7). Today that is [`Breathing`]; later an audio task.
+//! `0.0..=1.0` every frame. Today that is the sound level from `sound.rs`.
 
 use core::f32::consts::{PI, TAU};
 
@@ -270,21 +270,5 @@ fn draw_loop(fb: &mut Framebuffer, pts: &[V3; SEGMENTS], radius: f32, xf: impl F
         let back = prev.2 + cur.2 < 0.0;
         fb.line(prev.0, prev.1, cur.0, cur.1, back);
         prev = cur;
-    }
-}
-
-/// Built-in intensity source until audio exists: slow sine between LOW and HIGH (spec:
-/// default intensity without audio).
-pub struct Breathing;
-
-impl Breathing {
-    pub const LOW: f32 = 0.2;
-    pub const HIGH: f32 = 0.5;
-    pub const PERIOD_S: f32 = 4.0;
-
-    pub fn at(t: f32) -> f32 {
-        let mid = (Self::LOW + Self::HIGH) / 2.0;
-        let amp = (Self::HIGH - Self::LOW) / 2.0;
-        mid + amp * sinf(TAU * t / Self::PERIOD_S)
     }
 }
