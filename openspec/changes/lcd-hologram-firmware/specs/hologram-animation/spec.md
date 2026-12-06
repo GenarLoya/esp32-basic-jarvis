@@ -1,0 +1,62 @@
+# Spec Delta
+
+## Purpose
+
+Renders the animated Jarvis "hologram" on the 128x32 display (a rotating wireframe sphere with orbit rings and particles) and exposes an intensity level that later audio input can drive.
+
+## ADDED Requirements
+
+### Requirement: Hologram starts automatically
+After the display is initialized, the firmware SHALL start showing the hologram animation without any user input or host connection.
+
+#### Scenario: Power-on
+- **WHEN** the board is powered with the LCD connected and no PC attached
+- **THEN** the hologram animation appears on the screen within 2 seconds of power-on
+
+### Requirement: Rotating wireframe sphere
+The scene SHALL show a wireframe sphere, made of latitude and longitude lines and drawn with 3D perspective, that rotates continuously and fits fully inside the 32-pixel screen height.
+
+#### Scenario: Sphere visible and rotating
+- **WHEN** the animation runs for 5 seconds
+- **THEN** a sphere outline with visible latitude/longitude lines stays fully on screen
+- **AND** its lines visibly move as the sphere rotates
+
+### Requirement: Orbit rings
+The scene SHALL show at least one elliptical ring around the sphere, tilted relative to the screen and moving independently of the sphere's rotation.
+
+#### Scenario: Ring motion
+- **WHEN** the animation runs
+- **THEN** at least one tilted ring around the sphere is visible and moves at a different speed or angle than the sphere
+
+### Requirement: Particles
+The scene SHALL show small particle pixels around the sphere that appear, move, and fade out over time, so the effect is never static.
+
+#### Scenario: Particles change over time
+- **WHEN** two frames one second apart are compared
+- **THEN** the particle positions differ between them
+
+### Requirement: Sustained frame rate
+The animation SHALL run at an average of at least 30 frames per second, measured over each 1-second window, and the firmware SHALL log the measured frame rate over the serial console at least every 5 seconds.
+
+#### Scenario: Frame rate log
+- **WHEN** the animation has been running for 30 seconds
+- **THEN** every logged frame rate is 30 fps or higher
+
+### Requirement: Animation intensity level
+The scene SHALL take an intensity level from 0.0 (calm) to 1.0 (maximum). Higher intensity SHALL make the animation visibly more energetic, at least through a larger sphere radius and more particles, and the sphere SHALL stay fully on screen at 1.0.
+
+#### Scenario: Calm versus energetic
+- **WHEN** the scene is drawn at intensity 0.0 and then at intensity 1.0
+- **THEN** at 1.0 the sphere is larger and there are more particles than at 0.0
+- **AND** at 1.0 the sphere still fits fully inside the screen
+
+#### Scenario: Default intensity without audio
+- **WHEN** no audio input is available (this change)
+- **THEN** the firmware drives the intensity with a slow built-in "breathing" variation between low and medium values, so the effect stays visible
+
+### Requirement: Long-running stability
+The animation SHALL run continuously for at least 1 hour without freezing, resetting, or leaving visual artifacts.
+
+#### Scenario: One-hour soak
+- **WHEN** the board runs the animation for 1 hour
+- **THEN** the animation is still moving, the serial log shows no resets or panics, and frame-rate logs remain at or above 30 fps
