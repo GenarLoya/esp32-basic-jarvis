@@ -8,6 +8,8 @@
 #   ./flash.sh otro-crate --baud 9600  # carpeta del crate (por defecto: firmware)
 #
 # Carga por sí mismo ~/export-esp.sh y ~/.cargo/bin, así que funciona desde fish.
+# Si existe <crate>/wifi.env (SSID=... PASSWORD=..., no se sube a git), lo carga para que
+# el firmware se compile con Wi-Fi; si no, compila sin Wi-Fi.
 #
 set -euo pipefail
 
@@ -43,6 +45,17 @@ else
   echo "✗ No existe ~/export-esp.sh (ejecuta 'espup install')" >&2; exit 1
 fi
 
+# --- credenciales Wi-Fi (se leen al compilar con option_env!) -----------------
+if [[ -f "$CRATE/wifi.env" ]]; then
+  # shellcheck source=/dev/null
+  source "$CRATE/wifi.env"
+  export SSID PASSWORD
+  WIFI="sí (wifi.env)"
+else
+  unset SSID PASSWORD
+  WIFI="no (sin $CRATE/wifi.env)"
+fi
+
 # --- comprobaciones previas ----------------------------------------------------
 for tool in cargo espflash; do
   if ! command -v "$tool" >/dev/null 2>&1; then
@@ -58,6 +71,7 @@ fi
 
 echo "▸ crate  : $CRATE"
 echo "▸ puerto : $PORT"
+echo "▸ wi-fi  : $WIFI"
 
 # --- compilar + subir (el runner de cargo es 'espflash flash') -----------------
 export ESPFLASH_PORT="$PORT"

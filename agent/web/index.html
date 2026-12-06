@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>J.A.R.V.I.S · consola</title>
+<style>
+  :root {
+    --bg: #07090d; --panel: #0e131b; --line: #1d2633; --text: #d7dee8; --dim: #6b7787;
+    --gold: #ffb43a; --orange: #ff7a1a; --cyan: #4fd1ff; --ok: #3ddc84; --bad: #ff4d5e;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: radial-gradient(circle at 50% -20%, #1a1206 0, var(--bg) 55%); color: var(--text);
+         font: 15px/1.4 system-ui, sans-serif; min-height: 100vh; }
+  main { max-width: 960px; margin: 0 auto; padding: 24px 16px 40px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 22px; letter-spacing: .35em; color: var(--gold); text-shadow: 0 0 12px #ff9a1a66; }
+  .pills { display: flex; gap: 8px; }
+  .pill { display: flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--line);
+          border-radius: 999px; font-size: 13px; color: var(--dim); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--bad); box-shadow: 0 0 6px var(--bad); }
+  .dot.on { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-top: 16px; }
+  h2 { margin: 0 0 12px; font-size: 13px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); }
+  .graph-head { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px; }
+  .now { display: flex; gap: 18px; font-variant-numeric: tabular-nums; }
+  .now b { font-size: 20px; }
+  .now .s b { color: var(--gold); } .now .i b { color: var(--cyan); } .now .m b { color: var(--text); }
+  canvas { display: block; width: 100%; height: 260px; margin-top: 8px; }
+  .legend { display: flex; gap: 16px; font-size: 13px; color: var(--dim); margin-top: 6px; }
+  .legend span::before { content: ""; display: inline-block; width: 18px; height: 3px; margin-right: 6px; vertical-align: middle; }
+  .legend .ls::before { background: var(--gold); } .legend .li::before { background: var(--cyan); }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 720px) { .row { grid-template-columns: 1fr; } }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .seg button { background: transparent; color: var(--dim); border: 0; padding: 8px 18px; font: inherit; cursor: pointer; }
+  .seg button.active { background: var(--orange); color: #120800; font-weight: 600; }
+  .slider { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
+  .slider label { min-width: 74px; color: var(--dim); }
+  .slider output { min-width: 42px; text-align: right; font-variant-numeric: tabular-nums; }
+  input[type=range] { flex: 1; accent-color: var(--orange); }
+  .disabled { opacity: .35; pointer-events: none; }
+  .hint { color: var(--dim); font-size: 13px; margin-top: 10px; }
+  .btns { display: flex; gap: 10px; margin-top: 14px; }
+  .btn { flex: 1; padding: 12px; border-radius: 10px; border: 1px solid var(--orange); background: #ff7a1a1a; color: var(--gold);
+         font: 600 15px system-ui, sans-serif; letter-spacing: .08em; cursor: pointer; }
+  .btn:active { background: var(--orange); color: #120800; }
+  .addr { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .addr input { flex: 1; min-width: 180px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
+                background: #0a0e14; color: var(--text); font: 14px ui-monospace, monospace; }
+  .addr .btn { flex: 0 0 auto; padding: 8px 16px; font-size: 13px; }
+  .target { margin-top: 8px; font-size: 13px; color: var(--dim); }
+  .target b { color: var(--text); font-family: ui-monospace, monospace; }
+  .err { color: var(--bad); font-size: 13px; margin-top: 6px; min-height: 1em; }
+  .info { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px 16px; margin-top: 14px; }
+  .info div { display: flex; flex-direction: column; }
+  .info span { font-size: 12px; color: var(--dim); }
+  .info b { font: 600 14px ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+  .na { color: var(--dim); font-size: 13px; margin-top: 14px; }
+  kbd { border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font-size: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>J.A.R.V.I.S</h1>
+    <div class="pills">
+      <span class="pill"><span class="dot" id="dot-ws"></span>Agente</span>
+      <span class="pill"><span class="dot" id="dot-link"></span>Enlace Wi-Fi</span>
+      <span class="pill"><span class="dot" id="dot-board"></span>Placa</span>
+    </div>
+  </header>
+
+  <section>
+    <div class="graph-head">
+      <h2>Audio · últimos 10 s</h2>
+      <div class="now">
+        <span class="s">sonido <b id="now-s">—</b></span>
+        <span class="i">intensidad <b id="now-i">—</b></span>
+        <span class="m">modo <b id="now-m">—</b></span>
+      </div>
+    </div>
+    <canvas id="graph"></canvas>
+    <div class="legend"><span class="ls">nivel de sonido (micrófono)</span><span class="li">intensidad del holograma</span></div>
+  </section>
+
+  <div class="row">
+    <section>
+      <h2>Breath level</h2>
+      <div class="seg" id="mode">
+        <button data-mode="auto">Auto · micrófono</button>
+        <button data-mode="manual">Manual</button>
+      </div>
+      <div class="slider" id="level-box">
+        <label for="level">Nivel</label>
+        <input id="level" type="range" min="0" max="1" step="0.01" value="0.3">
+        <output id="level-out">0.30</output>
+      </div>
+      <div class="hint" id="mode-hint"></div>
+    </section>
+
+    <section>
+      <h2>Impulsos</h2>
+      <div class="slider">
+        <label for="strength">Fuerza</label>
+        <input id="strength" type="range" min="0.05" max="1" step="0.05" value="0.8">
+        <output id="strength-out">0.80</output>
+      </div>
+      <div class="btns">
+        <button class="btn" id="impulse">IMPULSO</button>
+        <button class="btn" id="burst">RÁFAGA</button>
+      </div>
+      <div class="hint">Atajos: <kbd>espacio</kbd> impulso · <kbd>B</kbd> ráfaga · <kbd>M</kbd> cambiar modo</div>
+    </section>
+  </div>
+
+  <section>
+    <h2>Placa</h2>
+    <div class="addr">
+      <input id="addr" placeholder="IP de la placa, p. ej. 192.168.0.205 (o ip:puerto)" spellcheck="false">
+      <button class="btn" id="addr-set">CONECTAR</button>
+      <button class="btn" id="addr-auto">AUTO (BALIZA)</button>
+    </div>
+    <div class="target">Destino actual: <b id="target">—</b></div>
+    <div class="err" id="addr-err"></div>
+    <div class="info" id="info"></div>
+    <div class="na" id="info-na">Información de la placa no disponible.</div>
+  </section>
+</main>
+
+<script>
+const WINDOW_MS = 10_000;
+const $ = (id) => document.getElementById(id);
+const samples = [];            // {t, s, i}  (t = performance.now() at arrival)
+let ws = null, wsOpen = false, link = false, board = false, lastTel = 0;
+let mode = 'auto', dragging = false;
+
+// ---- WebSocket (reconnects if the agent restarts) ------------------------------------
+function connect() {
+  ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.onopen = () => { wsOpen = true; paintStatus(); };
+  ws.onclose = () => { wsOpen = false; link = board = false; paintStatus(); setTimeout(connect, 1000); };
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.t === 'tel') {
+      lastTel = performance.now();
+      samples.push({ t: lastTel, s: m.s / 1000, i: m.i / 1000 });
+      $('now-s').textContent = (m.s / 1000).toFixed(2);
+      $('now-i').textContent = (m.i / 1000).toFixed(2);
+      $('now-m').textContent = m.m === 'M' ? 'Manual' : 'Auto';
+    } else if (m.t === 'status') {
+      link = m.link; board = m.board; paintStatus();
+    } else if (m.t === 'target') {
+      $('target').textContent = m.auto ? 'auto (baliza UDP 7778)' : m.addr;
+      if (document.activeElement !== $('addr')) $('addr').value = m.addr;
+      $('addr-err').textContent = '';
+    } else if (m.t === 'board') {
+      showInfo(m.info);
+    } else if (m.t === 'error') {
+      $('addr-err').textContent = m.msg;
+    } else if (m.t === 'state') {
+      setMode(m.mode, false);
+      if (!dragging) { $('level').value = m.level; $('level-out').textContent = (+m.level).toFixed(2); }
+    }
+  };
+}
+function send(o) { if (wsOpen) ws.send(JSON.stringify(o)); }
+
+function paintStatus() {
+  const alive = board && performance.now() - lastTel < 1500;
+  $('dot-ws').classList.toggle('on', wsOpen);
+  $('dot-link').classList.toggle('on', wsOpen && link);
+  $('dot-board').classList.toggle('on', wsOpen && alive);
+}
+setInterval(paintStatus, 500);
+
+// ---- Breath level: Auto / Manual + slider ----------------------------------------------
+function setMode(m, notify) {
+  mode = m;
+  document.querySelectorAll('#mode button').forEach(b => b.classList.toggle('active', b.dataset.mode === m));
+  $('level-box').classList.toggle('disabled', m !== 'manual');
+  $('mode-hint').textContent = m === 'manual'
+    ? 'Manual: el slider fija la intensidad; el micrófono se ignora.'
+    : 'Auto: el holograma sigue el nivel de sonido del micrófono.';
+  if (notify) send({ t: 'mode', mode: m });
+}
+document.querySelectorAll('#mode button').forEach(b => b.onclick = () => setMode(b.dataset.mode, true));
+
+let pendingLevel = null, levelTimer = null;          // throttle to ~20 messages/s
+$('level').addEventListener('input', (e) => {
+  dragging = true;
+  $('level-out').textContent = (+e.target.value).toFixed(2);
+  pendingLevel = +e.target.value;
+  if (!levelTimer) levelTimer = setTimeout(flushLevel, 50);
+});
+$('level').addEventListener('change', () => { dragging = false; flushLevel(); });
+function flushLevel() {
+  levelTimer = null;
+  if (pendingLevel !== null) { send({ t: 'level', v: pendingLevel }); pendingLevel = null; }
+}
+
+// ---- Impulses --------------------------------------------------------------------------
+$('strength').addEventListener('input', (e) => $('strength-out').textContent = (+e.target.value).toFixed(2));
+const strength = () => +$('strength').value;
+$('impulse').onclick = () => send({ t: 'impulse', s: strength() });
+$('burst').onclick = () => send({ t: 'burst', s: strength() });
+addEventListener('keydown', (e) => {
+  if (e.target.type === 'text' || (e.target.tagName === 'INPUT' && e.key !== ' ')) return;
+  if (e.key === ' ') { e.preventDefault(); $('impulse').click(); }
+  else if (e.key === 'b' || e.key === 'B') $('burst').click();
+  else if (e.key === 'm' || e.key === 'M') setMode(mode === 'auto' ? 'manual' : 'auto', true);
+});
+
+// ---- Board: address + status JSON from http://<board>/info ---------------------------
+const isAddr = (a) => /^(\d{1,3}\.){3}\d{1,3}(:\d{1,5})?$/.test(a) && a.split(':')[0].split('.').every(n => +n <= 255);
+$('addr-set').onclick = () => {
+  const a = $('addr').value.trim();
+  if (!isAddr(a)) { $('addr-err').textContent = 'Escribe una IP (192.168.0.205) o ip:puerto.'; return; }
+  send({ t: 'target', addr: a });
+};
+$('addr').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('addr-set').click(); });
+$('addr-auto').onclick = () => send({ t: 'target', addr: '' });
+
+function fmtUptime(s) {
+  const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+  return d ? `${d}d ${h}h ${m}m` : h ? `${h}h ${m}m` : m ? `${m}m ${s % 60}s` : `${s}s`;
+}
+function rssiText(r) {
+  if (r === null || r === undefined) return '—';
+  const q = r >= -55 ? 'excelente' : r >= -67 ? 'buena' : r >= -75 ? 'regular' : 'débil';
+  return `${r} dBm (${q})`;
+}
+function showInfo(i) {
+  $('info-na').style.display = i ? 'none' : '';
+  if (!i) { $('info').innerHTML = ''; return; }
+  const kb = (b) => `${(b / 1024).toFixed(1)} KB`;
+  const rows = [
+    ['IP', `${i.ip ?? '—'}${i.prefix != null ? '/' + i.prefix : ''}`],
+    ['Gateway', i.gateway ?? '—'],
+    ['MAC', i.mac ?? '—'],
+    ['Red Wi-Fi', i.ssid ?? '—'],
+    ['Señal', rssiText(i.rssi)],
+    ['Encendida', fmtUptime(i.uptime_s)],
+    ['Heap libre', `${kb(i.heap_free)} / ${kb(i.heap_free + i.heap_used)}`],
+    ['FPS', i.fps],
+    ['Sonido', `${i.sound_rate} lecturas/s`],
+    ['Modo', i.mode === 'manual' ? 'Manual' : 'Auto'],
+    ['Host', i.host_connected ? (i.host ?? 'sí') : 'ninguno'],
+    ['Puertos', `TCP ${i.link_port} · HTTP ${i.http_port}`],
+    ['Firmware', `${i.name} ${i.firmware}`],
+  ];
+  $('info').innerHTML = '';
+  for (const [k, v] of rows) {
+    const d = document.createElement('div');
+    const a = document.createElement('span'); a.textContent = k;
+    const b = document.createElement('b'); b.textContent = v;
+    d.append(a, b); $('info').append(d);
+  }
+}
+
+// ---- Graph -----------------------------------------------------------------------------
+const cv = $('graph'), ctx = cv.getContext('2d');
+function draw() {
+  const dpr = devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== w * dpr || cv.height !== h * dpr) { cv.width = w * dpr; cv.height = h * dpr; }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  const now = performance.now();
+  while (samples.length && samples[0].t < now - WINDOW_MS - 500) samples.shift();
+  const padL = 34, padB = 18, gw = w - padL, gh = h - padB;
+  const x = (t) => padL + gw * (1 - (now - t) / WINDOW_MS);
+  const y = (v) => gh * (1 - v);
+
+  // grid + labels
+  ctx.strokeStyle = '#1d2633'; ctx.fillStyle = '#6b7787'; ctx.font = '11px system-ui'; ctx.lineWidth = 1;
+  for (const v of [0, 0.25, 0.5, 0.75, 1]) {
+    ctx.beginPath(); ctx.moveTo(padL, y(v) + .5); ctx.lineTo(w, y(v) + .5); ctx.stroke();
+    ctx.fillText(v.toFixed(2), 2, Math.min(gh - 2, Math.max(10, y(v) + 4)));
+  }
+  for (let s = 0; s <= 10; s += 2) {
+    const xx = padL + gw * (1 - s / 10);
+    ctx.beginPath(); ctx.moveTo(xx + .5, 0); ctx.lineTo(xx + .5, gh); ctx.stroke();
+    ctx.fillText(s === 0 ? 'ahora' : `-${s}s`, Math.min(w - 32, xx - 10), h - 4);
+  }
+  if (samples.length > 1) {
+    // sound: filled area
+    const grad = ctx.createLinearGradient(0, 0, 0, gh);
+    grad.addColorStop(0, '#ffb43acc'); grad.addColorStop(1, '#ffb43a10');
+    ctx.beginPath(); ctx.moveTo(x(samples[0].t), y(0));
+    for (const p of samples) ctx.lineTo(x(p.t), y(p.s));
+    ctx.lineTo(x(samples[samples.length - 1].t), y(0)); ctx.closePath();
+    ctx.fillStyle = grad; ctx.fill();
+    // intensity: line
+    ctx.beginPath();
+    samples.forEach((p, k) => k ? ctx.lineTo(x(p.t), y(p.i)) : ctx.moveTo(x(p.t), y(p.i)));
+    ctx.strokeStyle = '#4fd1ff'; ctx.lineWidth = 2; ctx.shadowColor = '#4fd1ff'; ctx.shadowBlur = 6;
+    ctx.stroke(); ctx.shadowBlur = 0;
+  }
+  requestAnimationFrame(draw);
+}
+
+setMode('auto', false);
+connect();
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>

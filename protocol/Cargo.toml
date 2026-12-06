@@ -1,0 +1,7 @@
+[package]
+name = "protocol"
+version = "0.1.0"
+edition = "2024"
+description = "Wire format between the Jarvis PC agent and the ESP32 firmware (no_std, no dependencies)"
+
+[dependencies]

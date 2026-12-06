@@ -1,0 +1,104 @@
+# Spec Delta
+
+## Purpose
+
+A web console on the PC to watch what Jarvis hears and to steer it by hand: a live graph of the sound level, an Auto/Manual "breath level" control, impulses, and the state of the link to the board.
+
+## ADDED Requirements
+
+### Requirement: Local web server
+The agent SHALL serve the console page and its WebSocket on `127.0.0.1:8080` by default, with command-line options to choose the listen address and the board's address.
+
+#### Scenario: Open the console
+- **WHEN** the agent is started with no options and the user opens `http://localhost:8080`
+- **THEN** the console page loads and its WebSocket connects
+
+#### Scenario: Other port and explicit board address
+- **WHEN** the agent is started with a different listen address and an explicit board address
+- **THEN** it serves on that address and connects to that board without waiting for a beacon
+
+### Requirement: Board link over Wi-Fi with reconnection
+The agent SHALL find the board through its discovery beacon (or use the address given on the command line or set from the console), connect to it over the network, retry every 2 seconds while it can't, and reconnect on its own after the board resets, is reflashed or loses Wi-Fi. While connected it SHALL send a heartbeat to the board at least once per second.
+
+#### Scenario: Board powered after the agent
+- **GIVEN** the agent is running and the board is off
+- **WHEN** the board is powered and joins Wi-Fi
+- **THEN** within 5 seconds of the board getting its address, the console shows it as connected and the graph starts moving
+
+#### Scenario: Board resets
+- **WHEN** the board is reset or reflashed while the agent runs
+- **THEN** the agent reconnects on its own once the board is back, without being restarted
+
+### Requirement: Connection status
+The console SHALL show whether the agent has a connection to the board and whether telemetry is arriving, updating within 2 seconds of a change.
+
+#### Scenario: Board stops sending
+- **WHEN** the board is powered off while the console is open
+- **THEN** within 2 seconds the console shows the board as disconnected
+
+### Requirement: Live sound-level history graph
+The console SHALL show a graph of the last 10 seconds of sound level received from the board, scrolling continuously, with the hologram intensity drawn as a second line. It SHALL show the current values as numbers too.
+
+#### Scenario: Talking near the sensor
+- **WHEN** someone talks near the sensor while the console is open
+- **THEN** within half a second the sound-level line rises on the right edge of the graph and older values scroll to the left
+
+#### Scenario: Manual mode on the graph
+- **WHEN** the console is in Manual mode with the slider at 0.6 and the room is quiet
+- **THEN** the sound line stays near 0 while the intensity line stays at 0.6
+
+### Requirement: Auto/Manual breath level control
+The console SHALL offer an Auto/Manual switch and a level slider from 0.0 to 1.0. In Manual, moving the slider SHALL change the hologram intensity on the board while the microphone is ignored. In Auto, the board SHALL follow the sound level and the slider SHALL have no effect.
+
+#### Scenario: Manual control
+- **WHEN** the user switches to Manual and moves the slider from 0.2 to 0.9
+- **THEN** the hologram grows accordingly within 200 ms and ignores sound
+
+#### Scenario: Return to Auto
+- **WHEN** the user switches back to Auto
+- **THEN** the hologram follows the sound level again
+
+### Requirement: Impulse and burst controls
+The console SHALL offer an Impulse button with a strength setting and a Burst button that sends several impulses in quick succession. Both SHALL work in either mode.
+
+#### Scenario: Impulse
+- **WHEN** the user presses Impulse with strength 0.8
+- **THEN** the intensity line on the graph jumps up and decays back within about 1.5 seconds, and the hologram reacts the same way
+
+#### Scenario: Burst
+- **WHEN** the user presses Burst
+- **THEN** the hologram reacts with several visible pulses within about 2 seconds
+
+### Requirement: Shared state across browser tabs
+All open console tabs SHALL show the same mode, slider value and graph, and a change made in one tab SHALL appear in the others.
+
+#### Scenario: Two tabs
+- **GIVEN** two tabs have the console open
+- **WHEN** the mode is switched to Manual in one of them
+- **THEN** the other tab shows Manual within 1 second
+
+### Requirement: Board info panel
+The console SHALL show the board's status JSON (from its HTTP endpoint, fetched by the agent) in a "Board" panel, with at least its IP, MAC, Wi-Fi signal, uptime and free heap, refreshed at least every 5 seconds while the board is reachable, and SHALL show that the info is unavailable when it is not.
+
+#### Scenario: Board reachable
+- **WHEN** the agent is connected to the board
+- **THEN** within 5 seconds the Board panel shows the board's IP and the other fields from its status JSON
+
+#### Scenario: Board unreachable
+- **WHEN** the board is powered off
+- **THEN** the Board panel shows the info as unavailable instead of stale values
+
+### Requirement: Board address configuration
+The console SHALL let the user set the board's address (IP, optionally with `:port`) or choose automatic discovery. On a change the agent SHALL drop its current board connection and connect to the new target without being restarted, and every open tab SHALL show the current target. An invalid address SHALL be rejected with a message and SHALL NOT change the target.
+
+#### Scenario: Setting an address
+- **WHEN** the user enters the board's IP and applies it
+- **THEN** the agent connects to that address and the status shows the link up within 5 seconds
+
+#### Scenario: Back to automatic
+- **WHEN** the user chooses automatic discovery
+- **THEN** the agent finds the board by its beacon again
+
+#### Scenario: Invalid address
+- **WHEN** the user enters text that is not an IP or `ip:port`
+- **THEN** the console shows an error and the current target stays the same

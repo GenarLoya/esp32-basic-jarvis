@@ -11,7 +11,13 @@ path = "./src/bin/main.rs"
 [dependencies]
 esp-hal = { version = "~1.2.2", features = ["esp32", "log-04", "unstable"] }
 
-esp-rtos = { version = "0.4.0", features = ["embassy", "esp32", "log-04"] }
+esp-rtos = { version = "0.4.0", features = [
+  "embassy",
+  "esp-alloc",
+  "esp-radio",
+  "esp32",
+  "log-04",
+] }
 
 esp-bootloader-esp-idf = { version = "0.6.0", features = ["esp32", "log-04"] }
 log                    = "0.4.27"
@@ -26,10 +32,44 @@ esp-backtrace = { version = "0.20.0", features = [
 esp-println = { version = "0.18.0", features = ["esp32", "log-04"] }
 
 critical-section = "1.2.0"
+
+# Wi-Fi + networking (same versions/features as esp32-practices/0011 firmware-wifi)
+esp-alloc = { version = "0.11.0", features = ["esp32"] }
+esp-radio = { version = "1.0.0-beta.1", features = [
+  "esp-alloc",
+  "esp32",
+  "log-04",
+  "unstable",
+  "wifi",
+] }
+embassy-net = { version = "0.9.1", features = [
+  "dhcpv4",
+  "log",
+  "medium-ethernet",
+  "tcp",
+  "udp",
+] }
+smoltcp = { version = "0.14.0", default-features = false, features = [
+  "log",
+  "medium-ethernet",
+  "multicast",
+  "proto-dhcpv4",
+  "proto-dns",
+  "proto-ipv4",
+  "socket-dns",
+  "socket-icmp",
+  "socket-raw",
+  "socket-tcp",
+  "socket-udp",
+] }
+embassy-sync      = "0.8.0"
+embassy-futures   = "0.1.2"
+embedded-io-async = "0.7.0"
 embedded-hal     = "1.0.0"
 embedded-graphics = "0.8"
 libm             = "0.2"
 nb               = "1.1"
+protocol         = { path = "../protocol" }
 static_cell      = "2.1.1"
 
 
