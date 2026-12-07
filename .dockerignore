@@ -1,0 +1,6 @@
+**/target
+firmware
+openspec
+**/patterns.json*
+**/*.env
+.git

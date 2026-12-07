@@ -244,7 +244,7 @@ let mode = 'auto', dragging = false;
 
 // ---- WebSocket (reconnects if the agent restarts) ------------------------------------
 function connect() {
-  ws = new WebSocket(`ws://${location.host}/ws`);
+  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
   ws.onopen = () => { wsOpen = true; paintStatus(); };
   ws.onclose = () => { wsOpen = false; link = board = false; paintStatus(); setTimeout(connect, 1000); };
   ws.onmessage = (e) => {

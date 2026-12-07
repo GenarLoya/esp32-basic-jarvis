@@ -1,0 +1,19 @@
+# Dokploy (Compose) / docker compose: the Jarvis agent.
+# The console is served on port 8090; in Dokploy add the domain to service "jarvis-agent", port 8090.
+services:
+  jarvis-agent:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      # IP of the board on the LAN (reserve it in the router). Empty = discover by UDP beacon,
+      # which only works with network_mode: host (not with a Dokploy domain).
+      JARVIS_BOARD: ${JARVIS_BOARD:-}
+    volumes:
+      - jarvis-data:/data   # patterns.json (patterns and their tool connections)
+    expose:
+      - "8090"
+
+volumes:
+  jarvis-data:

@@ -25,6 +25,8 @@ cargo run --release -- --help
 | `--web <archivo>` | `web/index.html` | la página; se lee del disco en cada petición (edita y recarga) |
 | `--patterns <archivo>` | `patterns.json` (en `agent/`, ignorado por git) | dónde se guardan los patrones de ritmo |
 
+Cada opción también se puede dar por variable de entorno: `JARVIS_BOARD`, `JARVIS_LISTEN`, `JARVIS_WEB`, `JARVIS_PATTERNS` (así se configura el contenedor; ver el README de la raíz para Docker y Dokploy). `JARVIS_BOARD` vacío o `auto` = buscar la placa por su baliza.
+
 La placa y el PC deben estar en la misma red. Para el descubrimiento, el firewall del PC debe dejar entrar UDP 7778; si no, usa `--board <ip>` o escribe la IP en el panel **Placa**. La IP sale en el log USB de la placa y en `http://<placa>/info`.
 
 **PC con Ethernet y Wi-Fi en la misma red:** Linux responde ARP por las dos interfaces y la placa puede mandar sus respuestas a la equivocada; el enlace conecta y se corta cada 3 s. Apaga una de las dos (`nmcli radio wifi off`) o configura `net.ipv4.conf.all.arp_ignore=1` y `net.ipv4.conf.all.arp_announce=2`.

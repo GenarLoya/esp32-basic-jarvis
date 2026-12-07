@@ -43,19 +43,19 @@ use tokio::sync::{broadcast, watch};
 struct Args {
     /// Starting board address (IP or host, optional :port); it can be changed from the console.
     /// Default: discover it by its UDP beacon.
-    #[arg(long)]
+    #[arg(long, env = "JARVIS_BOARD")]
     board: Option<String>,
 
     /// Address to serve the console on (localhost only by default).
-    #[arg(long, default_value = "127.0.0.1:8080")]
+    #[arg(long, env = "JARVIS_LISTEN", default_value = "127.0.0.1:8080")]
     listen: SocketAddr,
 
     /// The console page (read from disk on every request).
-    #[arg(long, default_value = concat!(env!("CARGO_MANIFEST_DIR"), "/web/index.html"))]
+    #[arg(long, env = "JARVIS_WEB", default_value = concat!(env!("CARGO_MANIFEST_DIR"), "/web/index.html"))]
     web: PathBuf,
 
     /// Where the rhythm patterns are saved (JSON).
-    #[arg(long, default_value = concat!(env!("CARGO_MANIFEST_DIR"), "/patterns.json"))]
+    #[arg(long, env = "JARVIS_PATTERNS", default_value = concat!(env!("CARGO_MANIFEST_DIR"), "/patterns.json"))]
     patterns: PathBuf,
 }
 
@@ -314,7 +314,9 @@ struct App {
 
 #[tokio::main]
 async fn main() {
-    let args = Args::parse();
+    let mut args = Args::parse();
+    // An empty JARVIS_BOARD (e.g. from a compose file) or "auto" means: discover by beacon.
+    args.board = args.board.filter(|b| !b.trim().is_empty() && !b.trim().eq_ignore_ascii_case("auto"));
 
     let (actions_tx, mut actions_rx) = tokio::sync::mpsc::unbounded_channel();
     let shared = Arc::new(Shared {
