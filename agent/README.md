@@ -37,11 +37,11 @@ La placa y el PC deben estar en la misma red. Para el descubrimiento, el firewal
 - **Estilo en la matriz**: Núcleo, Ondas o Ecualizador (teclas 1, 2, 3). El agente lo reenvía cada 500 ms y al reconectar, así que sobrevive a un reinicio de la placa.
 - **Impulsos**: fuerza, IMPULSO y RÁFAGA (5 impulsos cada 250 ms). Atajos: espacio, B, M.
 - **Placa**: IP a la que conectarse (CONECTAR) o AUTO (baliza), y la ficha de la placa (`/info`) cada 2 s.
-- **Patrones**: ritmos de golpes (aplausos, toques) que Jarvis reconoce. Ver abajo.
+- **Patrones**: ritmos de golpes (aplausos, toques) que Jarvis reconoce, cada uno conectable a una herramienta (⚙). Ver abajo.
 
 El estado (modo, nivel, estilo, destino) es único y se comparte entre todas las pestañas abiertas.
 
-WebSocket (navegador → agente): `{"t":"mode","mode"}`, `{"t":"level","v"}`, `{"t":"impulse","s"}`, `{"t":"burst","s"}`, `{"t":"style","style":"core|waves|equalizer"}`, `{"t":"target","addr"}`, `{"t":"rec_start","id"?}`, `{"t":"rec_cancel"}`, `{"t":"pat_rename","id","name"}`, `{"t":"pat_enable","id","enabled"}`, `{"t":"pat_delete","id"}`. Agente → navegador además: `hit`, `phrase`, `fire`, `rec`, `patterns`.
+WebSocket (navegador → agente): `{"t":"mode","mode"}`, `{"t":"level","v"}`, `{"t":"impulse","s"}`, `{"t":"burst","s"}`, `{"t":"style","style":"core|waves|equalizer"}`, `{"t":"target","addr"}`, `{"t":"rec_start","id"?}`, `{"t":"rec_cancel"}`, `{"t":"pat_rename","id","name"}`, `{"t":"pat_enable","id","enabled"}`, `{"t":"pat_delete","id"}`, `{"t":"pat_connect","id","connection":{tool,action,params}|null}`, `{"t":"pat_test","id"}`, `{"t":"tool_discover","tool"}`, `{"t":"tool_choices","tool","param","params"}`. Agente → navegador además: `hit`, `phrase`, `fire`, `rec`, `patterns`, `tools` (catálogo), `tool_status`, `action` (resultado de cada ejecución), `discovered`, `choices`.
 
 ## Patrones de ritmo
 
@@ -54,8 +54,35 @@ Cómo detecta (todo en el agente, `src/patterns.rs`):
 3. **Coincidencia**: mismo número de golpes y cada pausa dentro de ±25 % (mínimo ±60 ms). Por eso la luz se enciende ~1 s después del último golpe: hay que saber que la frase terminó (si no, "doble" saltaría a mitad de un "triple"). Mientras se graba no se dispara ningún patrón.
 
 ```sh
-cargo test        # pruebas del detector, frases, grabación, coincidencia y archivo
+cargo test        # pruebas del detector, frases, grabación, coincidencia, archivo y herramientas
 ```
+
+## Herramientas
+
+Las herramientas son **código Rust** en `src/tools/`: cada una declara sus acciones y los parámetros que necesita una conexión. No hay archivo de herramientas; lo único que se guarda es la **conexión de cada patrón** (herramienta + acción + parámetros), dentro de `patterns.json`:
+
+```json
+{ "id": 3, "name": "doble", "enabled": true, "gaps_ms": [610], "tolerance": 0.25,
+  "connection": { "tool": "roku-tv-connection", "action": "toggle", "params": { "ip": "192.168.0.50" } } }
+```
+
+En cada fila de patrón, **⚙** abre el panel de conexión: herramienta, acción, parámetros (con **Buscar** si la herramienta sabe encontrar dispositivos), **Guardar** y **Probar** (ejecuta la conexión guardada). El punto junto al botón es el estado del dispositivo (verde responde, rojo no) y ✓/✗ el último resultado. Cuando el patrón se cumple, el agente ejecuta su acción (máximo 3 s, sin frenar la telemetría) y el resultado llega a todas las pestañas.
+
+### Roku TV (`roku-tv-connection`)
+
+- Acciones: **Encender** (`PowerOn`), **Apagar** (`PowerOff`), **Alternar** (lee si está encendida y manda lo contrario; si no puede leerlo, la tecla `Power`) y **Abrir app** (`POST /launch/<id>`). Abrir app tiene la casilla **Ejecutar si la TV está apagada** (marcada por defecto): si la TV está en reposo, marcada la enciende y abre la app; desmarcada no hace nada y el resultado sale como «– omitido». Para Abrir app, **Ver apps** lee las apps instaladas en la TV y las muestra por nombre (también se puede escribir el id: Netflix `12`, YouTube `837`, entradas como `tvinput.hdmi1`).
+- Parámetro: la IP de la TV. **Buscar** la encuentra por SSDP (UDP 1900) en ~3 s; si no aparece, escríbela a mano (en la TV: Configuración → Red → Acerca de).
+- Habla con la TV por el protocolo ECP de Roku (HTTP al puerto 8060). Su estado (nombre, modelo, encendida/en reposo) se revisa cada 10 s y tras cada acción.
+- En la TV hay que activar:
+  - **Configuración → Sistema → Configuración avanzada del sistema → Control por aplicaciones móviles → Acceso a la red** (si no, la TV responde 403 y el panel lo dice).
+  - **Inicio rápido de TV** (Configuración → Sistema → Energía), para que **Encender** funcione desde el reposo.
+
+### Añadir una herramienta
+
+1. Crea `src/tools/<nombre>.rs` con un tipo que implemente `Tool` (`id`, `name`, `actions`, `params`, `run`; opcionalmente `status`, `discover` y `choices`). Cada acción puede declarar parámetros propios (`ActionDef.params`), además de los de la herramienta. `run` es bloqueante: el agente lo llama en un hilo aparte con límite de 3 s.
+2. Añádelo en `Registry::builtin()` (`src/tools/mod.rs`).
+
+La página dibuja sus acciones y parámetros a partir del catálogo; no hace falta tocarla.
 
 ## Protocolo (crate `protocol/`)
 

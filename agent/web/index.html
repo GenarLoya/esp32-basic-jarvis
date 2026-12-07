@@ -84,6 +84,21 @@
          font: 12px system-ui, sans-serif; cursor: pointer; }
   .pat .mini:hover { color: var(--text); border-color: var(--dim); }
   .pat .mini.danger:hover { color: var(--bad); border-color: var(--bad); }
+  .pat { grid-template-columns: 22px minmax(110px, 1fr) minmax(120px, 2fr) auto auto auto auto; }
+  .conn { display: flex; align-items: center; gap: 6px; max-width: 220px; }
+  .conn .mini { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 200px; }
+  .conn .mini.set { color: var(--cyan); border-color: #1d4b57; }
+  .sdot { width: 9px; height: 9px; border-radius: 50%; background: #2a2f38; flex: 0 0 auto; }
+  .sdot.ok { background: var(--ok); } .sdot.bad { background: var(--bad); }
+  .res { font-size: 13px; } .res.ok { color: var(--ok); } .res.bad { color: var(--bad); }
+  .cpanel { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; margin-top: 2px;
+         border-top: 1px dashed var(--line); font-size: 13px; }
+  .cpanel .line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .cpanel select, .cpanel input[type=text] { background: #0a0e14; border: 1px solid var(--line); border-radius: 6px; color: var(--text);
+         font: 13px system-ui, sans-serif; padding: 5px 8px; width: auto; }
+  .cpanel label { color: var(--dim); }
+  .cpanel .found { display: flex; flex-direction: column; gap: 4px; }
+  .cpanel .muted { color: var(--dim); }
   .empty { color: var(--dim); font-size: 13px; }
   kbd { border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font-size: 12px; }
 </style>
@@ -179,7 +194,16 @@
 const WINDOW_MS = 10_000;
 const $ = (id) => document.getElementById(id);
 const hits = [];               // performance.now() of each detected hit
-let patterns = [];             // [{id, name, enabled, gaps_ms, count, last}]
+let patterns = [];             // [{id, name, enabled, gaps_ms, count, last, connection, label}]
+let tools = [];                // tools catalog: [{id, name, actions, params, discover}]
+const toolStatus = {};         // devKey -> {reachable, name, model, power, msg}
+const lastAction = {};         // pattern id -> last {"t":"action"} message
+const discovered = {};         // tool id -> [{ip, name, model}]
+const searching = new Set();   // tool ids being searched
+const choices = {};            // 'tool|param' -> {items:[{value,label}]} | {error} | {loading:true}
+const openPanels = new Set();  // pattern ids with the connection panel open
+const drafts = {};             // pattern id -> {tool, action, params} being edited
+const devKey = (tool, params) => tool + '|' + JSON.stringify(params || {});
 const samples = [];            // {t, s, i}  (t = performance.now() at arrival)
 let ws = null, wsOpen = false, link = false, board = false, lastTel = 0;
 let mode = 'auto', dragging = false;
@@ -194,6 +218,9 @@ function connect() {
     if (m.t === 'tel') {
       lastTel = performance.now();
       samples.push({ t: lastTel, s: m.s / 1000, i: m.i / 1000 });
+      $('now-s').textContent = (m.s / 1000).toFixed(2);
+      $('now-i').textContent = (m.i / 1000).toFixed(2);
+      $('now-m').textContent = m.m === 'M' ? 'Manual' : 'Auto';
     } else if (m.t === 'hit') {
       hits.push(performance.now());
     } else if (m.t === 'phrase') {
@@ -205,9 +232,16 @@ function connect() {
       fire(m.id, m.count, m.at);
     } else if (m.t === 'rec') {
       onRec(m);
-      $('now-s').textContent = (m.s / 1000).toFixed(2);
-      $('now-i').textContent = (m.i / 1000).toFixed(2);
-      $('now-m').textContent = m.m === 'M' ? 'Manual' : 'Auto';
+    } else if (m.t === 'tools') {
+      tools = m.list; renderPatterns();
+    } else if (m.t === 'tool_status') {
+      toolStatus[devKey(m.tool, m.params)] = m.status; paintConnections();
+    } else if (m.t === 'action') {
+      lastAction[m.id] = m; paintConnections();
+    } else if (m.t === 'discovered') {
+      discovered[m.tool] = m.items; searching.delete(m.tool); renderPanels();
+    } else if (m.t === 'choices') {
+      choices[m.tool + '|' + m.param] = m; renderPanels();
     } else if (m.t === 'status') {
       link = m.link; board = m.board; paintStatus();
     } else if (m.t === 'target') {
@@ -218,7 +252,7 @@ function connect() {
       showInfo(m.info);
     } else if (m.t === 'error') {
       // pattern errors go next to the patterns panel, the rest next to the address field
-      if (/patr|nombre|golpe/i.test(m.msg)) $('pat-err').textContent = m.msg; else $('addr-err').textContent = m.msg;
+      if (/patr|nombre|golpe|herramienta|acción|IP|falta|buscar|app/i.test(m.msg)) $('pat-err').textContent = m.msg; else $('addr-err').textContent = m.msg;
     } else if (m.t === 'state') {
       setMode(m.mode, false);
       if (m.style) setStyle(m.style, false);
@@ -387,6 +421,7 @@ function renderPatterns() {
   if (document.activeElement && box.contains(document.activeElement) && document.activeElement.type === 'text') return;
   box.innerHTML = '';
   if (!patterns.length) { box.innerHTML = '<div class="empty">Aún no hay patrones: pulsa «Grabar patrón».</div>'; return; }
+  setTimeout(paintConnections, 0);
   for (const p of patterns) {
     const row = document.createElement('div');
     row.className = 'pat' + (p.enabled ? '' : ' off') + (p.id === highlightId ? ' new' : '');
@@ -408,8 +443,173 @@ function renderPatterns() {
     const del = document.createElement('button'); del.className = 'mini danger'; del.textContent = 'Borrar';
     del.onclick = () => { if (confirm(`¿Borrar el patrón «${p.name}»?`)) send({ t: 'pat_delete', id: p.id }); };
     actions.append(rer, del);
-    row.append(lamp, name, rhythmEl(p.gaps_ms, recTarget === p.id), toggle, stats, actions);
+    row.append(lamp, name, rhythmEl(p.gaps_ms, recTarget === p.id), toggle, stats, connCell(p), actions);
+    if (openPanels.has(p.id)) row.append(connPanel(p));
     box.append(row);
+  }
+}
+
+// ---- Pattern connections to tools (change agent-tools-roku) ----------------------------
+const toolOf = (id) => tools.find(t => t.id === id);
+const powerText = { on: 'encendida', standby: 'en reposo', unknown: 'estado desconocido' };
+
+function statusOf(c) { return c ? toolStatus[devKey(c.tool, c.params)] : null; }
+function statusText(st) {
+  if (!st) return 'comprobando…';
+  if (!st.reachable) return 'no responde' + (st.msg ? ` (${st.msg})` : '');
+  return `${st.name}${st.model ? ' · ' + st.model : ''} · ${powerText[st.power] || st.power}`;
+}
+function resultText(a) {
+  if (!a) return '';
+  const when = fmtTime(a.at), who = a.trigger === 'test' ? 'prueba' : 'patrón';
+  if (a.ok && /^omitido/.test(a.msg)) return `– ${a.label || ''} · ${a.msg} · ${who} · ${when}`;
+  return a.ok ? `✓ ${a.label || ''} · ${who} · ${when}` : `✗ ${a.msg} · ${when}`;
+}
+
+function connCell(p) {
+  const cell = document.createElement('div'); cell.className = 'conn';
+  const dot = document.createElement('span'); dot.className = 'sdot'; dot.id = `sdot-${p.id}`;
+  const btn = document.createElement('button'); btn.className = 'mini' + (p.connection ? ' set' : '');
+  btn.textContent = '⚙ ' + (p.connection ? '→ ' + p.label : 'sin conexión');
+  btn.title = 'Conectar este patrón a una herramienta';
+  btn.onclick = () => {
+    if (openPanels.has(p.id)) openPanels.delete(p.id);
+    else { openPanels.add(p.id); drafts[p.id] = structuredClone(p.connection || { tool: '', action: '', params: {} }); }
+    renderPatterns();
+  };
+  const res = document.createElement('span'); res.className = 'res'; res.id = `res-${p.id}`;
+  cell.append(dot, btn, res);
+  return cell;
+}
+
+function connPanel(p) {
+  const d = drafts[p.id] || (drafts[p.id] = { tool: '', action: '', params: {} });
+  const panel = document.createElement('div'); panel.className = 'cpanel'; panel.id = `cpanel-${p.id}`;
+  const line1 = document.createElement('div'); line1.className = 'line';
+  const toolSel = document.createElement('select');
+  toolSel.append(new Option('— ninguna —', ''));
+  for (const t of tools) toolSel.append(new Option(t.name, t.id));
+  toolSel.value = d.tool;
+  toolSel.onchange = () => {
+    const t = toolOf(toolSel.value);
+    d.tool = toolSel.value; d.action = t ? t.actions[0].id : ''; renderPatterns();
+  };
+  line1.append(Object.assign(document.createElement('label'), { textContent: 'Herramienta' }), toolSel);
+  const tool = toolOf(d.tool);
+  if (tool) {
+    const actSel = document.createElement('select');
+    for (const a of tool.actions) actSel.append(new Option(a.name, a.id));
+    actSel.value = d.action || tool.actions[0].id; d.action = actSel.value;
+    actSel.onchange = () => { d.action = actSel.value; renderPatterns(); };
+    line1.append(Object.assign(document.createElement('label'), { textContent: 'Acción' }), actSel);
+    const action = tool.actions.find(a => a.id === d.action);
+    for (const prm of [...tool.params, ...((action && action.params) || [])]) {
+      if (prm.kind === 'bool') {
+        if (d.params[prm.id] === undefined) d.params[prm.id] = prm.default || 'false';
+        const lab = document.createElement('label');
+        const cb = document.createElement('input'); cb.type = 'checkbox'; cb.id = `param-${p.id}-${prm.id}`;
+        cb.checked = d.params[prm.id] === 'true';
+        cb.onchange = () => { d.params[prm.id] = cb.checked ? 'true' : 'false'; };
+        lab.append(cb, ' ' + prm.label);
+        line1.append(lab);
+        continue;
+      }
+      const inp = document.createElement('input'); inp.type = 'text'; inp.id = `param-${p.id}-${prm.id}`;
+      inp.placeholder = prm.kind === 'ipv4' ? '192.168.0.50' : ''; inp.size = 15;
+      inp.value = d.params[prm.id] || '';
+      inp.oninput = () => { d.params[prm.id] = inp.value; };
+      inp.onblur = () => setTimeout(renderPatterns, 0);
+      line1.append(Object.assign(document.createElement('label'), { textContent: prm.label }), inp);
+      if (prm.choices) line1.append(choicesEl(tool, prm, d, inp));
+    }
+    if (tool.discover) {
+      const search = document.createElement('button'); search.className = 'mini';
+      search.textContent = searching.has(tool.id) ? 'Buscando…' : 'Buscar';
+      search.disabled = searching.has(tool.id);
+      search.onclick = () => { searching.add(tool.id); delete discovered[tool.id]; send({ t: 'tool_discover', tool: tool.id }); renderPanels(); };
+      line1.append(search);
+    }
+  }
+  panel.append(line1);
+
+  if (tool && (discovered[tool.id] || searching.has(tool.id))) {
+    const found = document.createElement('div'); found.className = 'found';
+    const items = discovered[tool.id];
+    if (!items) found.textContent = 'Buscando en la red (3 s)…';
+    else if (!items.length) found.innerHTML = '<span class="muted">No se encontró ninguna Roku. Escribe la IP a mano (la ves en la TV: Configuración → Red → Acerca de).</span>';
+    for (const it of items || []) {
+      const l = document.createElement('div'); l.className = 'line';
+      const use = document.createElement('button'); use.className = 'mini'; use.textContent = 'Usar';
+      use.onclick = () => { for (const prm of tool.params) if (it[prm.id] !== undefined) d.params[prm.id] = it[prm.id]; renderPatterns(); };
+      l.append(use, `${it.name}${it.model ? ' · ' + it.model : ''} — ${it.ip}`);
+      found.append(l);
+    }
+    panel.append(found);
+  }
+
+  const line2 = document.createElement('div'); line2.className = 'line';
+  const save = document.createElement('button'); save.className = 'mini'; save.textContent = 'Guardar';
+  save.onclick = () => {
+    $('pat-err').textContent = '';
+    send({ t: 'pat_connect', id: p.id, connection: d.tool ? { tool: d.tool, action: d.action, params: d.params } : null });
+  };
+  const test = document.createElement('button'); test.className = 'mini'; test.textContent = 'Probar';
+  test.title = 'Ejecuta la conexión guardada'; test.disabled = !p.connection;
+  test.onclick = () => { $('pat-err').textContent = ''; send({ t: 'pat_test', id: p.id }); };
+  const close = document.createElement('button'); close.className = 'mini'; close.textContent = 'Cerrar';
+  close.onclick = () => { openPanels.delete(p.id); renderPatterns(); };
+  const st = document.createElement('span'); st.className = 'muted'; st.id = `cstatus-${p.id}`;
+  line2.append(save, test, close, st);
+  panel.append(line2);
+  const res = document.createElement('div'); res.className = 'res'; res.id = `cres-${p.id}`;
+  panel.append(res);
+  return panel;
+}
+
+// A parameter whose values can be read from the device: "Ver …" button + a select to pick one.
+function choicesEl(tool, prm, d, inp) {
+  const key = tool.id + '|' + prm.id, c = choices[key];
+  const box = document.createElement('span'); box.className = 'line';
+  const btn = document.createElement('button'); btn.className = 'mini';
+  btn.textContent = c && c.loading ? 'Leyendo…' : prm.kind === 'app' ? 'Ver apps' : 'Ver opciones';
+  btn.disabled = !!(c && c.loading);
+  btn.onclick = () => {
+    choices[key] = { loading: true };
+    send({ t: 'tool_choices', tool: tool.id, param: prm.id, params: d.params }); renderPatterns();
+  };
+  box.append(btn);
+  if (c && c.items) {
+    const sel = document.createElement('select');
+    sel.append(new Option(`— elige (${c.items.length}) —`, ''));
+    for (const it of c.items) sel.append(new Option(`${it.label} (${it.value})`, it.value));
+    sel.value = c.items.some(it => it.value === d.params[prm.id]) ? d.params[prm.id] : '';
+    sel.onchange = () => { if (sel.value) { d.params[prm.id] = sel.value; inp.value = sel.value; } };
+    box.append(sel);
+  } else if (c && c.error) {
+    box.append(Object.assign(document.createElement('span'), { className: 'res bad', textContent: c.error }));
+  }
+  return box;
+}
+
+// Re-renders the open panels (keeps drafts); skipped while typing in one of them.
+function renderPanels() { if (openPanels.size) renderPatterns(); }
+
+// Status dots and last results, without rebuilding the rows.
+function paintConnections() {
+  for (const p of patterns) {
+    const st = statusOf(p.connection), a = lastAction[p.id];
+    const dot = $(`sdot-${p.id}`);
+    if (dot) {
+      dot.className = 'sdot' + (!p.connection || !st ? '' : st.reachable ? ' ok' : ' bad');
+      dot.title = p.connection ? statusText(st) : '';
+    }
+    const res = $(`res-${p.id}`);
+    const skipped = a && a.ok && /^omitido/.test(a.msg);
+    if (res) { res.className = 'res' + (a && !skipped ? (a.ok ? ' ok' : ' bad') : ''); res.textContent = a ? (skipped ? '–' : a.ok ? '✓' : '✗') : ''; res.title = resultText(a); }
+    const cst = $(`cstatus-${p.id}`);
+    if (cst) cst.textContent = p.connection ? 'Dispositivo: ' + statusText(st) : 'Sin conexión guardada';
+    const cres = $(`cres-${p.id}`);
+    if (cres) { cres.className = 'res' + (a && !skipped ? (a.ok ? ' ok' : ' bad') : ''); cres.textContent = resultText(a); }
   }
 }
 

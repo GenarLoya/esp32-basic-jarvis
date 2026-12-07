@@ -99,6 +99,9 @@ pub struct Pattern {
     pub enabled: bool,
     pub gaps_ms: Vec<u32>,
     pub tolerance: f32,
+    /// The tool action this pattern runs when it fires (change `agent-tools-roku`, design D2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection: Option<crate::tools::Connection>,
 }
 
 impl Pattern {
@@ -276,6 +279,7 @@ impl Engine {
                     enabled: true,
                     gaps_ms: gaps.clone(),
                     tolerance: TOLERANCE,
+                    connection: None,
                 });
                 id
             }
@@ -316,6 +320,17 @@ impl Engine {
         self.find(id)?.enabled = enabled;
         self.persist();
         Ok(())
+    }
+
+    /// Sets or clears a pattern's connection (already validated against the tool registry).
+    pub fn set_connection(&mut self, id: u32, connection: Option<crate::tools::Connection>) -> Result<(), String> {
+        self.find(id)?.connection = connection;
+        self.persist();
+        Ok(())
+    }
+
+    pub fn connection(&self, id: u32) -> Option<crate::tools::Connection> {
+        self.store.patterns.iter().find(|p| p.id == id).and_then(|p| p.connection.clone())
     }
 
     pub fn delete(&mut self, id: u32) -> Result<(), String> {
@@ -467,7 +482,7 @@ mod tests {
     fn phrase_gap_follows_patterns() {
         let mut e = Engine::new(Store::default(), None);
         assert_eq!(e.phrase_gap_ms(), 1000);
-        e.store.patterns.push(Pattern { id: 1, name: "x".into(), enabled: true, gaps_ms: vec![900], tolerance: TOLERANCE });
+        e.store.patterns.push(Pattern { id: 1, name: "x".into(), enabled: true, gaps_ms: vec![900], tolerance: TOLERANCE, connection: None });
         assert_eq!(e.phrase_gap_ms(), 1350);
         e.store.patterns[0].gaps_ms = vec![2900];
         assert_eq!(e.phrase_gap_ms(), 3000);
@@ -523,7 +538,7 @@ mod tests {
 
     fn engine_with(gaps: Vec<u32>, enabled: bool) -> Sim {
         let mut s = Sim::new();
-        s.engine.store.patterns.push(Pattern { id: 7, name: "doble".into(), enabled, gaps_ms: gaps, tolerance: TOLERANCE });
+        s.engine.store.patterns.push(Pattern { id: 7, name: "doble".into(), enabled, gaps_ms: gaps, tolerance: TOLERANCE, connection: None });
         s
     }
 
@@ -550,7 +565,7 @@ mod tests {
 
     #[test]
     fn tolerance_floor() {
-        let p = Pattern { id: 1, name: "x".into(), enabled: true, gaps_ms: vec![150], tolerance: TOLERANCE };
+        let p = Pattern { id: 1, name: "x".into(), enabled: true, gaps_ms: vec![150], tolerance: TOLERANCE, connection: None };
         assert!(p.matches(&[205]), "within the 60 ms floor");
         assert!(!p.matches(&[215]));
     }
@@ -558,7 +573,7 @@ mod tests {
     #[test]
     fn all_matching_patterns_fire() {
         let mut s = engine_with(vec![300], true);
-        s.engine.store.patterns.push(Pattern { id: 8, name: "otro".into(), enabled: true, gaps_ms: vec![320], tolerance: TOLERANCE });
+        s.engine.store.patterns.push(Pattern { id: 8, name: "otro".into(), enabled: true, gaps_ms: vec![320], tolerance: TOLERANCE, connection: None });
         s.play(&[310]);
         assert_eq!(s.fires(), [7, 8]);
     }
@@ -622,5 +637,42 @@ mod tests {
         assert!(warn.is_some());
         assert!(!path.exists());
         assert!(bad_path(&path).exists());
+    }
+
+    // ---- agent-tools-roku 3.1: connections ----
+
+    fn roku(ip: &str, action: &str) -> crate::tools::Connection {
+        crate::tools::Connection {
+            tool: "roku-tv-connection".into(),
+            action: action.into(),
+            params: [("ip".to_string(), ip.to_string())].into(),
+        }
+    }
+
+    #[test]
+    fn old_file_without_connection_loads() {
+        let path = temp_file("old");
+        std::fs::write(&path, r#"{"next_id":3,"patterns":[{"id":3,"name":"doble","enabled":true,"gaps_ms":[610],"tolerance":0.25}]}"#).unwrap();
+        let (store, warn) = load(&path);
+        assert!(warn.is_none());
+        assert_eq!(store.patterns[0].name, "doble");
+        assert_eq!(store.patterns[0].connection, None);
+        // ...and an unconnected pattern saves without the field.
+        save(&path, &store).unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("connection"));
+    }
+
+    #[test]
+    fn connection_round_trip_and_clear() {
+        let path = temp_file("conn");
+        let mut e = Engine::new(Store::default(), Some(path.clone()));
+        e.store.patterns.push(Pattern { id: 1, name: "doble".into(), enabled: true, gaps_ms: vec![300], tolerance: TOLERANCE, connection: None });
+        e.set_connection(1, Some(roku("192.168.0.50", "toggle"))).unwrap();
+        let (loaded, _) = load(&path);
+        assert_eq!(loaded.patterns[0].connection, Some(roku("192.168.0.50", "toggle")));
+        assert_eq!(e.connection(1), Some(roku("192.168.0.50", "toggle")));
+        e.set_connection(1, None).unwrap();
+        assert_eq!(load(&path).0.patterns[0].connection, None);
+        assert!(e.set_connection(99, None).is_err());
     }
 }

@@ -8,6 +8,8 @@
 //! - Finds the board by its UDP beacon (or `--board`, or the address set from the console) and
 //!   sends mode/level/heartbeat/impulses (`link.rs`, wire format in `protocol/`).
 //! - Reads the board's status JSON (`http://<board>/info`) every 2 s for the Board panel.
+//! - Detects rhythm patterns (`patterns.rs`) and runs the tool action connected to each one
+//!   (`tools/`, e.g. turning a Roku TV on or off).
 //!
 //! Usage:
 //!     cargo run --release                                    # beacon discovery, http://localhost:8080
@@ -15,7 +17,9 @@
 
 mod link;
 mod patterns;
+mod tools;
 
+use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -72,6 +76,29 @@ const BURST_GAP: Duration = Duration::from_millis(250);
 const ALIVE_WINDOW: Duration = Duration::from_secs(1);
 /// How often the board's status JSON is fetched for the Board panel (spec: at least every 5 s).
 const INFO_PERIOD: Duration = Duration::from_secs(2);
+/// A tool action gives up after this (spec agent-tools: running actions).
+const ACTION_TIMEOUT: Duration = Duration::from_secs(3);
+/// Device status of every connection is checked this often (spec roku-tv: status).
+const TOOL_STATUS_PERIOD: Duration = Duration::from_secs(10);
+
+/// What started an action run: a pattern firing or the Test button.
+#[derive(Clone, Copy, Debug)]
+pub enum Trigger {
+    Fire,
+    Test,
+}
+
+impl Trigger {
+    fn name(self) -> &'static str {
+        match self {
+            Trigger::Fire => "fire",
+            Trigger::Test => "test",
+        }
+    }
+}
+
+/// A device whose status is tracked: tool id + parameter values.
+type DeviceKey = (String, tools::Params);
 
 /// State shared with the link thread.
 pub struct Shared {
@@ -92,6 +119,12 @@ pub struct Shared {
     patterns: Mutex<patterns::Engine>,
     /// Wall-clock time of `start`, ms since the Unix epoch (for "last fired" in the page).
     start_epoch_ms: u64,
+    /// Tools built into the agent (change `agent-tools-roku`).
+    tools: tools::Registry,
+    /// Action runs requested by fires (from the link thread) and tests; run by a tokio task.
+    actions: tokio::sync::mpsc::UnboundedSender<(u32, Trigger)>,
+    /// Last known status of every connected device.
+    tool_status: Mutex<HashMap<DeviceKey, serde_json::Value>>,
 }
 
 impl Shared {
@@ -157,6 +190,7 @@ impl Shared {
                     "id": p.id, "name": p.name, "enabled": p.enabled, "gaps_ms": p.gaps_ms,
                     "tolerance": p.tolerance, "count": count,
                     "last": (count > 0).then(|| self.epoch_ms(last)),
+                    "connection": p.connection, "label": p.connection.as_ref().map(|c| self.tools.label(c)),
                 })
             })
             .collect();
@@ -170,8 +204,15 @@ impl Shared {
                 Event::Hit(h) => json!({"t": "hit", "s": h.strength}).to_string(),
                 Event::Phrase(gaps) => json!({"t": "phrase", "gaps": gaps}).to_string(),
                 Event::Fire { id, count } => {
-                    let name = self.patterns.lock().unwrap().store.patterns.iter().find(|p| p.id == id).map(|p| p.name.clone());
+                    let (name, connected) = {
+                        let engine = self.patterns.lock().unwrap();
+                        let p = engine.store.patterns.iter().find(|p| p.id == id);
+                        (p.map(|p| p.name.clone()), p.is_some_and(|p| p.connection.is_some()))
+                    };
                     println!("[patterns] fired {} (#{count})", name.as_deref().unwrap_or("?"));
+                    if connected {
+                        let _ = self.actions.send((id, Trigger::Fire));
+                    }
                     json!({"t": "fire", "id": id, "count": count, "at": self.epoch_ms(self.now_ms())}).to_string()
                 }
                 Event::Rec(r) => match r {
@@ -184,6 +225,80 @@ impl Shared {
             };
             let _ = self.events.send(msg);
         }
+    }
+
+    fn status_msg(key: &DeviceKey, status: &serde_json::Value) -> String {
+        json!({"t": "tool_status", "tool": key.0, "params": key.1, "status": status}).to_string()
+    }
+
+    /// Distinct devices used by the stored connections.
+    fn connected_devices(&self) -> Vec<DeviceKey> {
+        let engine = self.patterns.lock().unwrap();
+        let mut keys: Vec<DeviceKey> = engine
+            .store
+            .patterns
+            .iter()
+            .filter_map(|p| p.connection.as_ref())
+            .filter_map(|c| self.tools.validate(c).ok())
+            .map(|c| (c.tool, c.params))
+            .collect();
+        keys.sort();
+        keys.dedup();
+        keys
+    }
+}
+
+/// Checks one device's status and broadcasts it if it changed.
+async fn refresh_status(shared: Arc<Shared>, key: DeviceKey) {
+    if shared.tools.get(&key.0).is_none() {
+        return;
+    }
+    let (s, k) = (shared.clone(), key.clone());
+    let status = match tokio::time::timeout(
+        ACTION_TIMEOUT,
+        tokio::task::spawn_blocking(move || s.tools.get(&k.0).and_then(|t| t.status(&k.1))),
+    )
+    .await
+    {
+        Ok(Ok(Some(status))) => status,
+        Ok(Ok(None)) => return,
+        _ => json!({"reachable": false, "msg": "sin respuesta"}),
+    };
+    let changed = shared.tool_status.lock().unwrap().insert(key.clone(), status.clone()).as_ref() != Some(&status);
+    if changed {
+        let _ = shared.events.send(Shared::status_msg(&key, &status));
+    }
+}
+
+/// Runs a pattern's connection (fire or test) and reports the result to every tab.
+async fn run_connection(shared: Arc<Shared>, id: u32, trigger: Trigger) {
+    let connection = shared.patterns.lock().unwrap().connection(id);
+    let Some(conn) = connection else {
+        let msg = json!({"t": "action", "id": id, "trigger": trigger.name(), "ok": false,
+            "msg": "el patrón no tiene conexión", "at": shared.epoch_ms(shared.now_ms())});
+        let _ = shared.events.send(msg.to_string());
+        return;
+    };
+    let (s, c) = (shared.clone(), conn.clone());
+    let result = match tokio::time::timeout(ACTION_TIMEOUT, tokio::task::spawn_blocking(move || s.tools.run(&c))).await {
+        Ok(Ok(r)) => r,
+        Ok(Err(e)) => Err(format!("error interno: {e}")),
+        Err(_) => Err(format!("sin respuesta en {} s", ACTION_TIMEOUT.as_secs())),
+    };
+    let label = shared.tools.label(&conn);
+    match &result {
+        Ok(note) => println!("[tools] {label} ({}, pattern {id}): ok {note}", trigger.name()),
+        Err(e) => eprintln!("[tools] {label} ({}, pattern {id}): {e}", trigger.name()),
+    }
+    let msg = json!({
+        "t": "action", "id": id, "tool": conn.tool, "action": conn.action, "label": label,
+        "trigger": trigger.name(), "ok": result.is_ok(),
+        "msg": match &result { Ok(n) => n.clone(), Err(e) => e.clone() },
+        "at": shared.epoch_ms(shared.now_ms()),
+    });
+    let _ = shared.events.send(msg.to_string());
+    if let Ok(c) = shared.tools.validate(&conn) {
+        refresh_status(shared, (c.tool, c.params)).await;
     }
 }
 
@@ -201,6 +316,7 @@ struct App {
 async fn main() {
     let args = Args::parse();
 
+    let (actions_tx, mut actions_rx) = tokio::sync::mpsc::unbounded_channel();
     let shared = Arc::new(Shared {
         start: Instant::now(),
         link_open: AtomicBool::new(false),
@@ -219,6 +335,9 @@ async fn main() {
         start_epoch_ms: std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as u64),
+        tools: tools::Registry::builtin(),
+        actions: actions_tx,
+        tool_status: Mutex::new(HashMap::new()),
     });
     let (control_tx, control_rx) = watch::channel(Control { mode: Mode::Auto, level: 0.3, style: anim::Style::Waves });
     let (impulse_tx, impulse_rx) = mpsc::channel();
@@ -252,6 +371,29 @@ async fn main() {
                 let now = shared.now_ms();
                 let events = shared.patterns.lock().unwrap().tick(now);
                 shared.publish_pattern_events(events);
+            }
+        });
+    }
+
+    // Tools: run actions (each in its own task, never blocking telemetry or the console)...
+    {
+        let shared = shared.clone();
+        tokio::spawn(async move {
+            while let Some((id, trigger)) = actions_rx.recv().await {
+                tokio::spawn(run_connection(shared.clone(), id, trigger));
+            }
+        });
+    }
+    // ...and check the status of every connected device every 10 s.
+    {
+        let shared = shared.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(TOOL_STATUS_PERIOD);
+            loop {
+                tick.tick().await;
+                for key in shared.connected_devices() {
+                    tokio::spawn(refresh_status(shared.clone(), key));
+                }
             }
         });
     }
@@ -325,6 +467,18 @@ enum In {
     PatEnable { id: u32, enabled: bool },
     #[serde(rename = "pat_delete")]
     PatDelete { id: u32 },
+    /// Connect a pattern to a tool action (`null` disconnects).
+    #[serde(rename = "pat_connect")]
+    PatConnect { id: u32, connection: Option<tools::Connection> },
+    /// Run a pattern's connection now.
+    #[serde(rename = "pat_test")]
+    PatTest { id: u32 },
+    /// Search the network for a tool's devices.
+    #[serde(rename = "tool_discover")]
+    ToolDiscover { tool: String },
+    /// List the values a parameter can take, read from the device (e.g. the TV's apps).
+    #[serde(rename = "tool_choices")]
+    ToolChoices { tool: String, param: String, #[serde(default)] params: tools::Params },
 }
 
 fn target_json(t: &Option<String>) -> String {
@@ -346,13 +500,15 @@ async fn client(mut socket: WebSocket, app: App) {
     let mut control = app.control.subscribe();
     let mut target = app.target.subscribe();
 
-    let hello = [
+    let mut hello = vec![
         state_json(*control.borrow_and_update()),
         app.shared.status_json(),
         target_json(&target.borrow_and_update()),
         app.shared.board_info.lock().unwrap().clone(),
+        app.shared.tools.catalog_json(),
         app.shared.patterns_json(),
     ];
+    hello.extend(app.shared.tool_status.lock().unwrap().iter().map(|(k, s)| Shared::status_msg(k, s)));
     for msg in hello {
         if socket.send(Message::Text(msg.into())).await.is_err() {
             return;
@@ -466,6 +622,62 @@ fn handle(cmd: In, app: &App) -> Option<String> {
         In::PatRename { id, name } => return pattern_edit(app, |e| e.rename(id, &name)),
         In::PatEnable { id, enabled } => return pattern_edit(app, |e| e.set_enabled(id, enabled)),
         In::PatDelete { id } => return pattern_edit(app, |e| e.delete(id)),
+        In::PatConnect { id, connection } => {
+            let connection = match connection.map(|c| app.shared.tools.validate(&c)).transpose() {
+                Ok(c) => c,
+                Err(msg) => return Some(json!({"t": "error", "msg": msg}).to_string()),
+            };
+            let key = connection.as_ref().map(|c| (c.tool.clone(), c.params.clone()));
+            let reply = pattern_edit(app, |e| e.set_connection(id, connection));
+            if reply.is_none()
+                && let Some(key) = key
+            {
+                tokio::spawn(refresh_status(app.shared.clone(), key));
+            }
+            return reply;
+        }
+        In::PatTest { id } => {
+            let _ = app.shared.actions.send((id, Trigger::Test));
+        }
+        In::ToolDiscover { tool } => {
+            if app.shared.tools.get(&tool).is_none_or(|t| !t.can_discover()) {
+                return Some(json!({"t": "error", "msg": format!("{tool:?} no permite buscar dispositivos")}).to_string());
+            }
+            let shared = app.shared.clone();
+            tokio::spawn(async move {
+                let s = shared.clone();
+                let t = tool.clone();
+                let items = tokio::task::spawn_blocking(move || s.tools.get(&t).map(|t| t.discover()).unwrap_or_default())
+                    .await
+                    .unwrap_or_default();
+                println!("[tools] search {tool}: {} found", items.len());
+                let _ = shared.events.send(json!({"t": "discovered", "tool": tool, "items": items}).to_string());
+            });
+        }
+        In::ToolChoices { tool, param, params } => {
+            if app.shared.tools.get(&tool).is_none() {
+                return Some(json!({"t": "error", "msg": format!("herramienta desconocida: {tool:?}")}).to_string());
+            }
+            let shared = app.shared.clone();
+            tokio::spawn(async move {
+                let (s, t, p, prm) = (shared.clone(), tool.clone(), param.clone(), params);
+                let result = match tokio::time::timeout(
+                    ACTION_TIMEOUT,
+                    tokio::task::spawn_blocking(move || s.tools.get(&t).map_or(Err("herramienta desconocida".into()), |t| t.choices(&p, &prm))),
+                )
+                .await
+                {
+                    Ok(Ok(r)) => r,
+                    Ok(Err(e)) => Err(format!("error interno: {e}")),
+                    Err(_) => Err(format!("sin respuesta en {} s", ACTION_TIMEOUT.as_secs())),
+                };
+                let msg = match result {
+                    Ok(items) => json!({"t": "choices", "tool": tool, "param": param, "items": items}),
+                    Err(e) => json!({"t": "choices", "tool": tool, "param": param, "error": e}),
+                };
+                let _ = shared.events.send(msg.to_string());
+            });
+        }
     }
     None
 }
