@@ -57,6 +57,34 @@
   .info span { font-size: 12px; color: var(--dim); }
   .info b { font: 600 14px ui-monospace, monospace; font-variant-numeric: tabular-nums; }
   .na { color: var(--dim); font-size: 13px; margin-top: 14px; }
+  .legend .lh::before { background: #fff; width: 3px; height: 12px; }
+  .phrase { margin-top: 6px; font-size: 13px; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .phrase b { color: var(--text); }
+  .pat-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .pat-head .btn { flex: 0 0 auto; padding: 8px 18px; }
+  .rec-status { font-size: 14px; color: var(--dim); }
+  .rec-status.on { color: var(--bad); font-weight: 600; }
+  .rec-status.on::before { content: "● "; animation: blink 1s steps(2) infinite; }
+  @keyframes blink { 50% { opacity: .2; } }
+  .pats { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+  .pat { display: grid; grid-template-columns: 22px minmax(110px, 1fr) minmax(120px, 2fr) auto auto auto; gap: 12px; align-items: center;
+         padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; transition: border-color .3s; }
+  .pat.new { border-color: var(--gold); }
+  .pat.off { opacity: .45; }
+  .lamp { width: 16px; height: 16px; border-radius: 50%; background: #2a2f38; transition: background .3s, box-shadow .3s; }
+  .lamp.fire { background: var(--gold); box-shadow: 0 0 14px var(--gold), 0 0 28px var(--orange); transition: none; }
+  .pat input[type=text] { background: transparent; border: 1px solid transparent; border-radius: 6px; color: var(--text);
+         font: 600 14px system-ui, sans-serif; padding: 4px 6px; width: 100%; }
+  .pat input[type=text]:focus { border-color: var(--line); outline: none; background: #0a0e14; }
+  .rhythm { position: relative; height: 14px; }
+  .rhythm i { position: absolute; top: 3px; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; background: var(--cyan); }
+  .rhythm.rec i { background: var(--bad); }
+  .stats { font-size: 12px; color: var(--dim); text-align: right; font-variant-numeric: tabular-nums; min-width: 110px; }
+  .pat .mini { background: transparent; border: 1px solid var(--line); color: var(--dim); border-radius: 8px; padding: 5px 10px;
+         font: 12px system-ui, sans-serif; cursor: pointer; }
+  .pat .mini:hover { color: var(--text); border-color: var(--dim); }
+  .pat .mini.danger:hover { color: var(--bad); border-color: var(--bad); }
+  .empty { color: var(--dim); font-size: 13px; }
   kbd { border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font-size: 12px; }
 </style>
 </head>
@@ -81,7 +109,8 @@
       </div>
     </div>
     <canvas id="graph"></canvas>
-    <div class="legend"><span class="ls">nivel de sonido (micrófono)</span><span class="li">intensidad del holograma</span></div>
+    <div class="legend"><span class="ls">nivel de sonido (micrófono)</span><span class="li">intensidad del holograma</span><span class="lh">golpe detectado</span></div>
+    <div class="phrase">Última frase: <b id="phrase">—</b></div>
   </section>
 
   <div class="row">
@@ -122,6 +151,17 @@
   </div>
 
   <section>
+    <h2>Patrones</h2>
+    <div class="pat-head">
+      <button class="btn" id="rec">● GRABAR PATRÓN</button>
+      <button class="btn" id="rec-cancel" style="display:none">CANCELAR</button>
+      <span class="rec-status" id="rec-status">Pulsa grabar y toca el ritmo frente al sensor (aplausos o golpes).</span>
+    </div>
+    <div class="err" id="pat-err"></div>
+    <div class="pats" id="pats"></div>
+  </section>
+
+  <section>
     <h2>Placa</h2>
     <div class="addr">
       <input id="addr" placeholder="IP de la placa, p. ej. 192.168.0.205 (o ip:puerto)" spellcheck="false">
@@ -138,6 +178,8 @@
 <script>
 const WINDOW_MS = 10_000;
 const $ = (id) => document.getElementById(id);
+const hits = [];               // performance.now() of each detected hit
+let patterns = [];             // [{id, name, enabled, gaps_ms, count, last}]
 const samples = [];            // {t, s, i}  (t = performance.now() at arrival)
 let ws = null, wsOpen = false, link = false, board = false, lastTel = 0;
 let mode = 'auto', dragging = false;
@@ -152,6 +194,17 @@ function connect() {
     if (m.t === 'tel') {
       lastTel = performance.now();
       samples.push({ t: lastTel, s: m.s / 1000, i: m.i / 1000 });
+    } else if (m.t === 'hit') {
+      hits.push(performance.now());
+    } else if (m.t === 'phrase') {
+      const n = m.gaps.length + 1;
+      $('phrase').textContent = `${n} golpe${n > 1 ? 's' : ''}` + (m.gaps.length ? ' · ' + m.gaps.join(' · ') + ' ms' : '');
+    } else if (m.t === 'patterns') {
+      patterns = m.list; renderPatterns();
+    } else if (m.t === 'fire') {
+      fire(m.id, m.count, m.at);
+    } else if (m.t === 'rec') {
+      onRec(m);
       $('now-s').textContent = (m.s / 1000).toFixed(2);
       $('now-i').textContent = (m.i / 1000).toFixed(2);
       $('now-m').textContent = m.m === 'M' ? 'Manual' : 'Auto';
@@ -164,7 +217,8 @@ function connect() {
     } else if (m.t === 'board') {
       showInfo(m.info);
     } else if (m.t === 'error') {
-      $('addr-err').textContent = m.msg;
+      // pattern errors go next to the patterns panel, the rest next to the address field
+      if (/patr|nombre|golpe/i.test(m.msg)) $('pat-err').textContent = m.msg; else $('addr-err').textContent = m.msg;
     } else if (m.t === 'state') {
       setMode(m.mode, false);
       if (m.style) setStyle(m.style, false);
@@ -276,6 +330,100 @@ function showInfo(i) {
   }
 }
 
+// ---- Patterns (recorded only; change sound-patterns) ------------------------------------
+let recTimer = null, recTarget = null, highlightId = null;
+const REC_S = 15;
+
+$('rec').onclick = () => { $('pat-err').textContent = ''; send({ t: 'rec_start' }); };
+$('rec-cancel').onclick = () => send({ t: 'rec_cancel' });
+
+function setRecStatus(text, on) {
+  $('rec-status').textContent = text;
+  $('rec-status').classList.toggle('on', !!on);
+  $('rec-cancel').style.display = on ? '' : 'none';
+  $('rec').disabled = !!on;
+}
+
+function onRec(m) {
+  clearInterval(recTimer); recTimer = null;
+  if (m.state === 'listening') {
+    recTarget = m.id ?? null;
+    const what = recTarget ? `regrabando «${nameOf(recTarget)}»` : 'grabando';
+    let left = REC_S;
+    const tick = () => setRecStatus(`${what[0].toUpperCase() + what.slice(1)}… toca el ritmo (${left--} s)`, true);
+    tick(); recTimer = setInterval(() => left >= 0 ? tick() : clearInterval(recTimer), 1000);
+  } else if (m.state === 'saved') {
+    const n = m.gaps.length + 1;
+    setRecStatus(`Guardado: ${n} golpes · ${m.gaps.join(' · ')} ms`, false);
+    highlightId = m.id; recTarget = null; renderPatterns();
+    const input = document.querySelector(`.pat[data-id="${m.id}"] input[type=text]`);
+    if (input && document.visibilityState === 'visible') { input.focus(); input.select(); }
+    setTimeout(() => { highlightId = null; renderPatterns(); }, 4000);
+  } else if (m.state === 'cancelled') {
+    recTarget = null; setRecStatus('Grabación cancelada.', false); renderPatterns();
+  } else if (m.state === 'rejected') {
+    recTarget = null; setRecStatus('No se guardó: ' + m.msg, false); renderPatterns();
+  }
+}
+
+const nameOf = (id) => (patterns.find(p => p.id === id) || {}).name || `#${id}`;
+const fmtTime = (ms) => ms ? new Date(ms).toLocaleTimeString() : '—';
+
+function rhythmEl(gaps, rec) {
+  const el = document.createElement('div'); el.className = 'rhythm' + (rec ? ' rec' : '');
+  const total = gaps.reduce((a, b) => a + b, 0) || 1;
+  let acc = 0;
+  for (const g of [0, ...gaps]) {
+    acc += g;
+    const dot = document.createElement('i'); dot.style.left = `calc(6px + (100% - 12px) * ${acc / total})`;
+    el.append(dot);
+  }
+  el.title = gaps.join(' · ') + ' ms';
+  return el;
+}
+
+function renderPatterns() {
+  const box = $('pats');
+  if (document.activeElement && box.contains(document.activeElement) && document.activeElement.type === 'text') return;
+  box.innerHTML = '';
+  if (!patterns.length) { box.innerHTML = '<div class="empty">Aún no hay patrones: pulsa «Grabar patrón».</div>'; return; }
+  for (const p of patterns) {
+    const row = document.createElement('div');
+    row.className = 'pat' + (p.enabled ? '' : ' off') + (p.id === highlightId ? ' new' : '');
+    row.dataset.id = p.id;
+    const lamp = document.createElement('div'); lamp.className = 'lamp'; lamp.id = `lamp-${p.id}`;
+    const name = document.createElement('input'); name.type = 'text'; name.value = p.name; name.maxLength = 40;
+    const commit = () => { if (name.value.trim() && name.value.trim() !== p.name) send({ t: 'pat_rename', id: p.id, name: name.value }); };
+    name.addEventListener('keydown', (e) => { if (e.key === 'Enter') name.blur(); if (e.key === 'Escape') { name.value = p.name; name.blur(); } });
+    name.addEventListener('blur', () => { commit(); setTimeout(renderPatterns, 0); });
+    const stats = document.createElement('div'); stats.className = 'stats'; stats.id = `stats-${p.id}`;
+    stats.innerHTML = `${p.count}× · ${fmtTime(p.last)}`;
+    const toggle = document.createElement('label'); toggle.className = 'stats'; toggle.style.minWidth = '0';
+    const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = p.enabled;
+    cb.onchange = () => send({ t: 'pat_enable', id: p.id, enabled: cb.checked });
+    toggle.append(cb, ' activo');
+    const actions = document.createElement('div'); actions.style.display = 'flex'; actions.style.gap = '6px';
+    const rer = document.createElement('button'); rer.className = 'mini'; rer.textContent = 'Regrabar';
+    rer.onclick = () => { $('pat-err').textContent = ''; send({ t: 'rec_start', id: p.id }); };
+    const del = document.createElement('button'); del.className = 'mini danger'; del.textContent = 'Borrar';
+    del.onclick = () => { if (confirm(`¿Borrar el patrón «${p.name}»?`)) send({ t: 'pat_delete', id: p.id }); };
+    actions.append(rer, del);
+    row.append(lamp, name, rhythmEl(p.gaps_ms, recTarget === p.id), toggle, stats, actions);
+    box.append(row);
+  }
+}
+
+function fire(id, count, at) {
+  const p = patterns.find(q => q.id === id);
+  if (p) { p.count = count; p.last = at; }
+  const stats = $(`stats-${id}`); if (stats) stats.textContent = `${count}× · ${fmtTime(at)}`;
+  const lamp = $(`lamp-${id}`);
+  if (lamp) {
+    lamp.classList.add('fire'); clearTimeout(lamp._t);
+    lamp._t = setTimeout(() => lamp.classList.remove('fire'), 2000);
+  }
+}
+
 // ---- Graph -----------------------------------------------------------------------------
 const cv = $('graph'), ctx = cv.getContext('2d');
 function draw() {
@@ -314,6 +462,14 @@ function draw() {
     samples.forEach((p, k) => k ? ctx.lineTo(x(p.t), y(p.i)) : ctx.moveTo(x(p.t), y(p.i)));
     ctx.strokeStyle = '#4fd1ff'; ctx.lineWidth = 2; ctx.shadowColor = '#4fd1ff'; ctx.shadowBlur = 6;
     ctx.stroke(); ctx.shadowBlur = 0;
+  }
+  // hits: white ticks at the top
+  while (hits.length && hits[0] < now - WINDOW_MS - 500) hits.shift();
+  ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
+  for (const t of hits) {
+    const xx = x(t);
+    if (xx < padL) continue;
+    ctx.beginPath(); ctx.moveTo(xx, 0); ctx.lineTo(xx, gh * 0.22); ctx.stroke();
   }
   requestAnimationFrame(draw);
 }

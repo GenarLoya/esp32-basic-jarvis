@@ -1,1 +1,3 @@
 target/
+patterns.json
+patterns.json.*

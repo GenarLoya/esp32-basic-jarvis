@@ -11,8 +11,10 @@
 //! | 0x13 | `Impulse`      | 1 byte: strength = value / 255       |
 //! | 0x14 | `Style`        | 1 byte: 0 core, 1 waves, 2 equalizer |
 //!
-//! **Board -> PC**: text telemetry lines `@T <sound> <intensity> <A|M>`, values in
-//! thousandths (0..=1000), e.g. `@T 423 512 A`, over the TCP host link.
+//! **Board -> PC**: text telemetry lines `@T <sound> <intensity> <A|M> <raw>`, values in
+//! thousandths (0..=1000), e.g. `@T 423 512 A 780`, over the TCP host link. `raw` is the
+//! highest unsmoothed sound level since the previous line (for hit detection); the parser
+//! also accepts the older 3-field line, with raw = sound.
 //!
 //! **Discovery**: the board broadcasts `JARVIS <tcp-port>` over UDP to [`BEACON_PORT`]
 //! about once per second; the agent connects to that port at the beacon's source IP.
@@ -259,30 +261,29 @@ pub struct Telemetry {
     /// Hologram intensity actually drawn, thousandths (0..=1000).
     pub intensity: u16,
     pub mode: Mode,
+    /// Highest unsmoothed sound level since the previous line, thousandths (0..=1000).
+    pub raw: u16,
 }
 
-/// Longest telemetry line: "@T 1000 1000 M\n".
-pub const TELEMETRY_MAX: usize = 15;
+/// Longest telemetry line: "@T 1000 1000 M 1000\n".
+pub const TELEMETRY_MAX: usize = 20;
 
 pub fn level_to_milli(level: f32) -> u16 {
     let l = if level.is_nan() { 0.0 } else { level.clamp(0.0, 1.0) };
     (l * 1000.0 + 0.5) as u16
 }
 
-/// Writes `@T <sound> <intensity> <A|M>\n` into `out`; returns the line length.
+/// Writes `@T <sound> <intensity> <A|M> <raw>\n` into `out`; returns the line length.
 pub fn format_telemetry(t: Telemetry, out: &mut [u8; TELEMETRY_MAX]) -> usize {
-    let mut n = 0;
-    let mut put = |b: u8, n: &mut usize| {
+    fn put(out: &mut [u8; TELEMETRY_MAX], n: &mut usize, b: u8) {
         out[*n] = b;
         *n += 1;
-    };
-    put(b'@', &mut n);
-    put(b'T', &mut n);
-    for v in [t.sound.min(1000), t.intensity.min(1000)] {
-        put(b' ', &mut n);
+    }
+    fn put_num(out: &mut [u8; TELEMETRY_MAX], n: &mut usize, v: u16) {
+        put(out, n, b' ');
         let mut digits = [0u8; 4];
         let mut d = 0;
-        let mut x = v;
+        let mut x = v.min(1000);
         loop {
             digits[d] = b'0' + (x % 10) as u8;
             d += 1;
@@ -293,12 +294,18 @@ pub fn format_telemetry(t: Telemetry, out: &mut [u8; TELEMETRY_MAX]) -> usize {
         }
         while d > 0 {
             d -= 1;
-            put(digits[d], &mut n);
+            put(out, n, digits[d]);
         }
     }
-    put(b' ', &mut n);
-    put(t.mode.as_char() as u8, &mut n);
-    put(b'\n', &mut n);
+    let mut n = 0;
+    put(out, &mut n, b'@');
+    put(out, &mut n, b'T');
+    put_num(out, &mut n, t.sound);
+    put_num(out, &mut n, t.intensity);
+    put(out, &mut n, b' ');
+    put(out, &mut n, t.mode.as_char() as u8);
+    put_num(out, &mut n, t.raw);
+    put(out, &mut n, b'\n');
     n
 }
 
@@ -316,10 +323,14 @@ pub fn parse_telemetry(line: &str) -> Option<Telemetry> {
         "M" => Mode::Manual,
         _ => return None,
     };
-    if it.next().is_some() || sound > 1000 || intensity > 1000 {
+    let raw: u16 = match it.next() {
+        Some(r) => r.parse().ok()?,
+        None => sound, // older 3-field line
+    };
+    if it.next().is_some() || sound > 1000 || intensity > 1000 || raw > 1000 {
         return None;
     }
-    Some(Telemetry { sound, intensity, mode })
+    Some(Telemetry { sound, intensity, mode, raw })
 }
 
 /// Writes the discovery beacon `JARVIS <port>\n` into `out`; returns its length.
@@ -477,18 +488,30 @@ mod tests {
 
     #[test]
     fn telemetry_format_and_parse() {
-        let t = Telemetry { sound: 423, intensity: 512, mode: Mode::Auto };
-        assert_eq!(fmt(t), "@T 423 512 A\n");
+        let t = Telemetry { sound: 423, intensity: 512, mode: Mode::Auto, raw: 780 };
+        assert_eq!(fmt(t), "@T 423 512 A 780\n");
         assert_eq!(parse_telemetry(&fmt(t)), Some(t));
-        let t = Telemetry { sound: 0, intensity: 1000, mode: Mode::Manual };
-        assert_eq!(fmt(t), "@T 0 1000 M\n");
-        assert_eq!(parse_telemetry("  @T 0 1000 M  "), Some(t));
+        let t = Telemetry { sound: 0, intensity: 1000, mode: Mode::Manual, raw: 0 };
+        assert_eq!(fmt(t), "@T 0 1000 M 0\n");
+        assert_eq!(parse_telemetry("  @T 0 1000 M 0  "), Some(t));
+    }
+
+    #[test]
+    fn telemetry_max_length() {
+        let t = Telemetry { sound: 1000, intensity: 1000, mode: Mode::Manual, raw: 1000 };
+        assert_eq!(fmt(t).len(), TELEMETRY_MAX);
+    }
+
+    #[test]
+    fn telemetry_old_format_uses_sound_as_raw() {
+        let t = parse_telemetry("@T 300 400 A").unwrap();
+        assert_eq!((t.sound, t.intensity, t.mode, t.raw), (300, 400, Mode::Auto, 300));
     }
 
     #[test]
     fn telemetry_clamps_on_format() {
-        let t = Telemetry { sound: 5000, intensity: 1001, mode: Mode::Auto };
-        assert_eq!(fmt(t), "@T 1000 1000 A\n");
+        let t = Telemetry { sound: 5000, intensity: 1001, mode: Mode::Auto, raw: 9999 };
+        assert_eq!(fmt(t), "@T 1000 1000 A 1000\n");
     }
 
     #[test]
@@ -499,6 +522,8 @@ mod tests {
             "@T 10 20",
             "@T 10 20 X",
             "@T 10 20 A extra",
+            "@T 10 20 A 5 6",
+            "@T 10 20 A 1001",
             "@T -1 20 A",
             "@X 1 2 A",
             "",

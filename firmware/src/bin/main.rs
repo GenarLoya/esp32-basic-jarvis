@@ -265,11 +265,13 @@ async fn render_loop<I: embedded_hal::i2c::I2c>(matrix: &mut Matrix<I>, scene: &
 
         // Telemetry for the agent's graph (spec: telemetry), once per frame. Never blocks:
         // dropped when no host is connected or the link task is behind.
+        let raw_peak = sound::take_raw_peak(); // taken every frame so it never goes stale
         if host_connected {
             let _ = TELEMETRY.try_send(Telemetry {
                 sound: protocol::level_to_milli(sound_level),
                 intensity: protocol::level_to_milli(intensity),
                 mode,
+                raw: raw_peak,
             });
         }
 
@@ -338,6 +340,7 @@ async fn sound_task(
 
         let (level, event) = proc.update(Burst::from_samples(&buf), dt);
         sound::publish(level);
+        sound::publish_raw(proc.raw());
         if let Some(r) = reactions.update(level, dt) {
             if r.peak >= 0.3 {
                 info!(

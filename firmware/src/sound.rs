@@ -59,6 +59,19 @@ pub fn current_level() -> f32 {
     f32::from_bits(SOUND_LEVEL.load(Ordering::Relaxed))
 }
 
+/// Highest raw (unsmoothed) level, thousandths, since the last `take_raw_peak` (design D1 of
+/// `sound-patterns`): lets the agent see short hits that the envelope merges.
+static RAW_PEAK: AtomicU32 = AtomicU32::new(0);
+
+pub fn publish_raw(raw: f32) {
+    RAW_PEAK.fetch_max((raw.clamp(0.0, 1.0) * 1000.0 + 0.5) as u32, Ordering::Relaxed);
+}
+
+/// Takes (and clears) the raw peak since the previous call, thousandths.
+pub fn take_raw_peak() -> u16 {
+    RAW_PEAK.swap(0, Ordering::Relaxed).min(1000) as u16
+}
+
 /// Statistics of one burst of raw ADC reads.
 #[derive(Clone, Copy)]
 pub struct Burst {
@@ -100,6 +113,8 @@ pub enum Event {
 pub struct SoundProcessor {
     floor: f32,
     level: f32,
+    /// Last per-burst level before the envelope (0 while calibrating or stuck).
+    raw: f32,
     hold_left: f32,
     calibrating: bool,
     cal_sum: f32,
@@ -124,6 +139,7 @@ impl SoundProcessor {
         Self {
             floor: 0.0,
             level: 0.0,
+            raw: 0.0,
             hold_left: 0.0,
             calibrating: true,
             cal_sum: 0.0,
@@ -153,6 +169,11 @@ impl SoundProcessor {
         self.calibrating
     }
 
+    /// Last per-burst level before the envelope (hold/release), 0..1.
+    pub fn raw(&self) -> f32 {
+        self.raw
+    }
+
     /// Feeds one burst taken `dt` seconds after the previous one; returns the new level.
     pub fn update(&mut self, burst: Burst, dt: f32) -> (f32, Event) {
         let mut event = self.update_stuck(burst, dt);
@@ -169,11 +190,13 @@ impl SoundProcessor {
                 }
             }
             self.level = 0.0;
+            self.raw = 0.0;
             return (0.0, event);
         }
 
         if self.stuck {
             self.level = 0.0;
+            self.raw = 0.0;
             return (0.0, event);
         }
 
@@ -189,6 +212,7 @@ impl SoundProcessor {
         // Square-root curve: boosts light sounds (e.g. 10% of full scale -> 0.32) while loud
         // ones still reach 1.0.
         let target = sqrtf(((activity - self.gate()) / FULL_SCALE).clamp(0.0, 1.0));
+        self.raw = target;
         if target > self.level {
             self.level += (target - self.level) * ATTACK;
             self.hold_left = HOLD_S;

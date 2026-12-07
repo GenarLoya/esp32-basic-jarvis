@@ -65,7 +65,7 @@ wifi: IP 192.168.0.205 - host link on TCP 7777, beacon to 192.168.0.255:7778
 
 | Puerto | Qué hace |
 |---|---|
-| TCP 7777 | enlace con el agente: órdenes (modo, nivel manual, estilo, impulso, latido) y telemetría `@T <sonido> <intensidad> <A\|M>` ~32 veces/s |
+| TCP 7777 | enlace con el agente: órdenes (modo, nivel manual, estilo, impulso, latido) y telemetría `@T <sonido> <intensidad> <A\|M> <crudo>` ~32 veces/s (`crudo` = pico sin suavizar desde la línea anterior, para que el agente detecte golpes) |
 | UDP 7778 (broadcast) | baliza `JARVIS 7777` cada segundo, para que el agente la encuentre sin saber su IP |
 | HTTP 80 | `GET /info`: JSON de solo lectura con IP, MAC, gateway, red, señal (RSSI), tiempo encendida, heap, fps, lecturas de sonido/s, modo, estilo, intensidad y host conectado (nunca la contraseña) |
 

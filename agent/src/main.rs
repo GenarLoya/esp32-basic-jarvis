@@ -14,6 +14,7 @@
 //!     cargo run --release -- --board 192.168.0.205 --listen 127.0.0.1:9000
 
 mod link;
+mod patterns;
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -48,6 +49,10 @@ struct Args {
     /// The console page (read from disk on every request).
     #[arg(long, default_value = concat!(env!("CARGO_MANIFEST_DIR"), "/web/index.html"))]
     web: PathBuf,
+
+    /// Where the rhythm patterns are saved (JSON).
+    #[arg(long, default_value = concat!(env!("CARGO_MANIFEST_DIR"), "/patterns.json"))]
+    patterns: PathBuf,
 }
 
 /// What the user controls; one value shared by every tab and the serial thread.
@@ -83,6 +88,10 @@ pub struct Shared {
     board_addr: Mutex<Option<SocketAddr>>,
     /// Last `{"t":"board",...}` message, sent to new tabs.
     board_info: Mutex<String>,
+    /// Rhythm patterns engine (change `sound-patterns`), fed with every telemetry sample.
+    patterns: Mutex<patterns::Engine>,
+    /// Wall-clock time of `start`, ms since the Unix epoch (for "last fired" in the page).
+    start_epoch_ms: u64,
 }
 
 impl Shared {
@@ -121,7 +130,60 @@ impl Shared {
             self.notify_status();
         }
         let m = if t.mode == Mode::Manual { "M" } else { "A" };
-        let _ = self.events.send(json!({"t": "tel", "s": t.sound, "i": t.intensity, "m": m}).to_string());
+        let _ = self.events.send(json!({"t": "tel", "s": t.sound, "i": t.intensity, "m": m, "r": t.raw}).to_string());
+        let now = self.now_ms();
+        let events = self.patterns.lock().unwrap().feed(now, f32::from(t.raw) / 1000.0);
+        self.publish_pattern_events(events);
+    }
+
+    fn now_ms(&self) -> u64 {
+        self.start.elapsed().as_millis() as u64
+    }
+
+    fn epoch_ms(&self, since_start_ms: u64) -> u64 {
+        self.start_epoch_ms + since_start_ms
+    }
+
+    /// `{"t":"patterns","list":[...]}` with counters and last-fired times.
+    fn patterns_json(&self) -> String {
+        let engine = self.patterns.lock().unwrap();
+        let list: Vec<_> = engine
+            .store
+            .patterns
+            .iter()
+            .map(|p| {
+                let (count, last) = engine.stats.get(&p.id).copied().unwrap_or((0, 0));
+                json!({
+                    "id": p.id, "name": p.name, "enabled": p.enabled, "gaps_ms": p.gaps_ms,
+                    "tolerance": p.tolerance, "count": count,
+                    "last": (count > 0).then(|| self.epoch_ms(last)),
+                })
+            })
+            .collect();
+        json!({"t": "patterns", "list": list, "recording": engine.is_recording()}).to_string()
+    }
+
+    fn publish_pattern_events(&self, events: Vec<patterns::Event>) {
+        use patterns::{Event, RecState};
+        for e in events {
+            let msg = match e {
+                Event::Hit(h) => json!({"t": "hit", "s": h.strength}).to_string(),
+                Event::Phrase(gaps) => json!({"t": "phrase", "gaps": gaps}).to_string(),
+                Event::Fire { id, count } => {
+                    let name = self.patterns.lock().unwrap().store.patterns.iter().find(|p| p.id == id).map(|p| p.name.clone());
+                    println!("[patterns] fired {} (#{count})", name.as_deref().unwrap_or("?"));
+                    json!({"t": "fire", "id": id, "count": count, "at": self.epoch_ms(self.now_ms())}).to_string()
+                }
+                Event::Rec(r) => match r {
+                    RecState::Listening { id } => json!({"t": "rec", "state": "listening", "id": id}).to_string(),
+                    RecState::Saved { id, gaps } => json!({"t": "rec", "state": "saved", "id": id, "gaps": gaps}).to_string(),
+                    RecState::Cancelled => json!({"t": "rec", "state": "cancelled"}).to_string(),
+                    RecState::Rejected { msg } => json!({"t": "rec", "state": "rejected", "msg": msg}).to_string(),
+                },
+                Event::Patterns => self.patterns_json(),
+            };
+            let _ = self.events.send(msg);
+        }
     }
 }
 
@@ -147,6 +209,16 @@ async fn main() {
         conn_id: AtomicU64::new(0),
         board_addr: Mutex::new(None),
         board_info: Mutex::new(json!({"t": "board", "info": null}).to_string()),
+        patterns: Mutex::new({
+            let (store, warning) = patterns::load(&args.patterns);
+            if let Some(w) = warning {
+                eprintln!("[patterns] {w}; starting with an empty list");
+            }
+            patterns::Engine::new(store, Some(args.patterns.clone()))
+        }),
+        start_epoch_ms: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64),
     });
     let (control_tx, control_rx) = watch::channel(Control { mode: Mode::Auto, level: 0.3, style: anim::Style::Waves });
     let (impulse_tx, impulse_rx) = mpsc::channel();
@@ -166,6 +238,20 @@ async fn main() {
                     None => None,
                 };
                 shared.set_board_info(info);
+            }
+        });
+    }
+
+    // Patterns: close quiet phrases and expire recordings even when no telemetry arrives.
+    {
+        let shared = shared.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_millis(100));
+            loop {
+                tick.tick().await;
+                let now = shared.now_ms();
+                let events = shared.patterns.lock().unwrap().tick(now);
+                shared.publish_pattern_events(events);
             }
         });
     }
@@ -201,6 +287,7 @@ async fn main() {
         None => println!("  Board:           discovered by beacon on UDP {}", protocol::BEACON_PORT),
     }
     println!("  Page:            {}", args.web.display());
+    println!("  Patterns:        {}", args.patterns.display());
     println!();
     axum::serve(listener, router).await.unwrap();
 }
@@ -227,6 +314,17 @@ enum In {
     Burst { s: f32 },
     Target { addr: String },
     Style { style: String },
+    /// Record a new pattern (no id) or re-record one.
+    #[serde(rename = "rec_start")]
+    RecStart { id: Option<u32> },
+    #[serde(rename = "rec_cancel")]
+    RecCancel,
+    #[serde(rename = "pat_rename")]
+    PatRename { id: u32, name: String },
+    #[serde(rename = "pat_enable")]
+    PatEnable { id: u32, enabled: bool },
+    #[serde(rename = "pat_delete")]
+    PatDelete { id: u32 },
 }
 
 fn target_json(t: &Option<String>) -> String {
@@ -253,6 +351,7 @@ async fn client(mut socket: WebSocket, app: App) {
         app.shared.status_json(),
         target_json(&target.borrow_and_update()),
         app.shared.board_info.lock().unwrap().clone(),
+        app.shared.patterns_json(),
     ];
     for msg in hello {
         if socket.send(Message::Text(msg.into())).await.is_err() {
@@ -350,6 +449,35 @@ fn handle(cmd: In, app: &App) -> Option<String> {
             println!("[link] board target set from the console: {}", new.as_deref().unwrap_or("auto (beacon)"));
             app.target.send_if_modified(|t| std::mem::replace(t, new.clone()) != new);
         }
+        In::RecStart { id } => {
+            let now = app.shared.now_ms();
+            let result = app.shared.patterns.lock().unwrap().start_recording(id, now);
+            match result {
+                Ok(ev) => {
+                    app.shared.publish_pattern_events(vec![ev, patterns::Event::Patterns]);
+                }
+                Err(msg) => return Some(json!({"t": "error", "msg": msg}).to_string()),
+            }
+        }
+        In::RecCancel => {
+            let ev = app.shared.patterns.lock().unwrap().cancel_recording();
+            app.shared.publish_pattern_events(ev.into_iter().chain([patterns::Event::Patterns]).collect());
+        }
+        In::PatRename { id, name } => return pattern_edit(app, |e| e.rename(id, &name)),
+        In::PatEnable { id, enabled } => return pattern_edit(app, |e| e.set_enabled(id, enabled)),
+        In::PatDelete { id } => return pattern_edit(app, |e| e.delete(id)),
     }
     None
+}
+
+/// Runs a pattern edit; on success every tab gets the new list, on error only this tab.
+fn pattern_edit(app: &App, f: impl FnOnce(&mut patterns::Engine) -> Result<(), String>) -> Option<String> {
+    let result = f(&mut app.shared.patterns.lock().unwrap());
+    match result {
+        Ok(()) => {
+            app.shared.publish_pattern_events(vec![patterns::Event::Patterns]);
+            None
+        }
+        Err(msg) => Some(json!({"t": "error", "msg": msg}).to_string()),
+    }
 }
