@@ -15,7 +15,7 @@
   main { max-width: 960px; margin: 0 auto; padding: 24px 16px 40px; }
   header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
   h1 { margin: 0; font-size: 22px; letter-spacing: .35em; color: var(--gold); text-shadow: 0 0 12px #ff9a1a66; }
-  .pills { display: flex; gap: 8px; }
+  .pills { display: flex; flex-wrap: wrap; gap: 8px; }
   .pill { display: flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--line);
           border-radius: 999px; font-size: 13px; color: var(--dim); }
   .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--bad); box-shadow: 0 0 6px var(--bad); }
@@ -23,11 +23,11 @@
   section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-top: 16px; }
   h2 { margin: 0 0 12px; font-size: 13px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); }
   .graph-head { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px; }
-  .now { display: flex; gap: 18px; font-variant-numeric: tabular-nums; }
+  .now { display: flex; flex-wrap: wrap; gap: 4px 18px; font-variant-numeric: tabular-nums; }
   .now b { font-size: 20px; }
   .now .s b { color: var(--gold); } .now .i b { color: var(--cyan); } .now .m b { color: var(--text); }
   canvas { display: block; width: 100%; height: 260px; margin-top: 8px; }
-  .legend { display: flex; gap: 16px; font-size: 13px; color: var(--dim); margin-top: 6px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--dim); margin-top: 6px; }
   .legend span::before { content: ""; display: inline-block; width: 18px; height: 3px; margin-right: 6px; vertical-align: middle; }
   .legend .ls::before { background: var(--gold); } .legend .li::before { background: var(--cyan); }
   .row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
@@ -101,6 +101,40 @@
   .cpanel .muted { color: var(--dim); }
   .empty { color: var(--dim); font-size: 13px; }
   kbd { border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font-size: 12px; }
+
+  /* ---- Phones (change mobile-console) ---------------------------------------------- */
+  @media (hover: none) and (pointer: coarse) { .kbd-hint { display: none; } }
+  @media (max-width: 720px) {
+    main { padding: 16px 10px 32px; }
+    section { padding: 14px 12px; }
+    h1 { font-size: 20px; letter-spacing: .25em; }
+    canvas { height: 190px; }
+    .now b { font-size: 18px; }
+    .seg button { padding: 10px 14px; min-height: 40px; }
+    .btn { min-height: 44px; }
+    .addr input { flex: 1 1 100%; min-width: 0; min-height: 40px; }
+    .addr .btn { flex: 1 1 auto; }
+    .pat-head .btn { flex: 1 1 auto; }
+    /* pattern row: lamp/name/switch, then rhythm, then stats/connection/actions */
+    .pat { grid-template-columns: 22px minmax(0, 1fr) auto; grid-template-areas:
+             "lamp name toggle" "rhythm rhythm rhythm" "stats stats stats" "conn conn conn" "actions actions actions";
+           gap: 8px 10px; padding: 10px; }
+    .c-lamp { grid-area: lamp; } .c-name { grid-area: name; } .c-toggle { grid-area: toggle; }
+    .c-rhythm { grid-area: rhythm; } .c-stats { grid-area: stats; text-align: left; min-width: 0; }
+    .c-conn { grid-area: conn; max-width: none; } .c-conn .mini { flex: 1; max-width: none; text-align: left; }
+    .c-actions { grid-area: actions; } .c-actions .mini { flex: 1; }
+    .pat .mini, .pat input[type=text], .cpanel select, .cpanel input[type=text] { min-height: 40px; }
+    /* connection panel: one field per line, full width */
+    .cpanel { padding: 10px 2px 4px; }
+    .cpanel .line { flex-direction: column; align-items: stretch; gap: 6px; }
+    .cpanel .line > *, .cpanel select, .cpanel input[type=text] { width: 100%; }
+    .cpanel .line .line { padding: 0; }
+    .cpanel .found .line { flex-direction: row; align-items: center; }
+    .cpanel .found .line .mini { width: auto; flex: 0 0 auto; }
+    .cpanel .line.btnrow { flex-direction: row; flex-wrap: wrap; }
+    .cpanel .btnrow .mini { width: auto; flex: 1 1 0; }
+    .cpanel .btnrow > span { flex: 1 1 100%; }
+  }
 </style>
 </head>
 <body>
@@ -147,7 +181,7 @@
         <button data-style="waves">Ondas</button>
         <button data-style="equalizer">Ecualizador</button>
       </div>
-      <div class="hint">Atajos: <kbd>1</kbd> núcleo · <kbd>2</kbd> ondas · <kbd>3</kbd> ecualizador</div>
+      <div class="hint kbd-hint">Atajos: <kbd>1</kbd> núcleo · <kbd>2</kbd> ondas · <kbd>3</kbd> ecualizador</div>
     </section>
 
     <section>
@@ -161,7 +195,7 @@
         <button class="btn" id="impulse">IMPULSO</button>
         <button class="btn" id="burst">RÁFAGA</button>
       </div>
-      <div class="hint">Atajos: <kbd>espacio</kbd> impulso · <kbd>B</kbd> ráfaga · <kbd>M</kbd> cambiar modo</div>
+      <div class="hint kbd-hint">Atajos: <kbd>espacio</kbd> impulso · <kbd>B</kbd> ráfaga · <kbd>M</kbd> cambiar modo</div>
     </section>
   </div>
 
@@ -426,24 +460,25 @@ function renderPatterns() {
     const row = document.createElement('div');
     row.className = 'pat' + (p.enabled ? '' : ' off') + (p.id === highlightId ? ' new' : '');
     row.dataset.id = p.id;
-    const lamp = document.createElement('div'); lamp.className = 'lamp'; lamp.id = `lamp-${p.id}`;
-    const name = document.createElement('input'); name.type = 'text'; name.value = p.name; name.maxLength = 40;
+    const lamp = document.createElement('div'); lamp.className = 'lamp c-lamp'; lamp.id = `lamp-${p.id}`;
+    const name = document.createElement('input'); name.type = 'text'; name.className = 'c-name'; name.value = p.name; name.maxLength = 40;
     const commit = () => { if (name.value.trim() && name.value.trim() !== p.name) send({ t: 'pat_rename', id: p.id, name: name.value }); };
     name.addEventListener('keydown', (e) => { if (e.key === 'Enter') name.blur(); if (e.key === 'Escape') { name.value = p.name; name.blur(); } });
     name.addEventListener('blur', () => { commit(); setTimeout(renderPatterns, 0); });
-    const stats = document.createElement('div'); stats.className = 'stats'; stats.id = `stats-${p.id}`;
+    const stats = document.createElement('div'); stats.className = 'stats c-stats'; stats.id = `stats-${p.id}`;
     stats.innerHTML = `${p.count}× · ${fmtTime(p.last)}`;
-    const toggle = document.createElement('label'); toggle.className = 'stats'; toggle.style.minWidth = '0';
+    const toggle = document.createElement('label'); toggle.className = 'stats c-toggle'; toggle.style.minWidth = '0';
     const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = p.enabled;
     cb.onchange = () => send({ t: 'pat_enable', id: p.id, enabled: cb.checked });
     toggle.append(cb, ' activo');
-    const actions = document.createElement('div'); actions.style.display = 'flex'; actions.style.gap = '6px';
+    const actions = document.createElement('div'); actions.className = 'c-actions'; actions.style.display = 'flex'; actions.style.gap = '6px';
     const rer = document.createElement('button'); rer.className = 'mini'; rer.textContent = 'Regrabar';
     rer.onclick = () => { $('pat-err').textContent = ''; send({ t: 'rec_start', id: p.id }); };
     const del = document.createElement('button'); del.className = 'mini danger'; del.textContent = 'Borrar';
     del.onclick = () => { if (confirm(`¿Borrar el patrón «${p.name}»?`)) send({ t: 'pat_delete', id: p.id }); };
     actions.append(rer, del);
-    row.append(lamp, name, rhythmEl(p.gaps_ms, recTarget === p.id), toggle, stats, connCell(p), actions);
+    const rhythm = rhythmEl(p.gaps_ms, recTarget === p.id); rhythm.classList.add('c-rhythm');
+    row.append(lamp, name, rhythm, toggle, stats, connCell(p), actions);
     if (openPanels.has(p.id)) row.append(connPanel(p));
     box.append(row);
   }
@@ -467,7 +502,7 @@ function resultText(a) {
 }
 
 function connCell(p) {
-  const cell = document.createElement('div'); cell.className = 'conn';
+  const cell = document.createElement('div'); cell.className = 'conn c-conn';
   const dot = document.createElement('span'); dot.className = 'sdot'; dot.id = `sdot-${p.id}`;
   const btn = document.createElement('button'); btn.className = 'mini' + (p.connection ? ' set' : '');
   btn.textContent = '⚙ ' + (p.connection ? '→ ' + p.label : 'sin conexión');
@@ -547,7 +582,7 @@ function connPanel(p) {
     panel.append(found);
   }
 
-  const line2 = document.createElement('div'); line2.className = 'line';
+  const line2 = document.createElement('div'); line2.className = 'line btnrow';
   const save = document.createElement('button'); save.className = 'mini'; save.textContent = 'Guardar';
   save.onclick = () => {
     $('pat-err').textContent = '';
